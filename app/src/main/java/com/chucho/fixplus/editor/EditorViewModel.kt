@@ -223,7 +223,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun push(stack: ArrayDeque<Img>, img: Img) {
         stack.addLast(img)
-        while (stack.size > 10) stack.removeFirst()
+        val limit = if (img.w.toLong() * img.h > 4_000_000L) 6 else 10
+        while (stack.size > limit) stack.removeFirst()
     }
 
     private fun syncHistory() { canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty() }

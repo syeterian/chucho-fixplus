@@ -110,12 +110,12 @@ fun resize(img: Img, nw: Int, nh: Int): Img {
     val out = Img(max(1, nw), max(1, nh))
     val sx = img.w.toFloat() / out.w
     val sy = img.h.toFloat() / out.h
-    for (y in 0 until out.h) {
+    Par.rows(out.h) { ya, yb -> for (y in ya until yb) {
         val fy = (y + 0.5f) * sy - 0.5f
         for (x in 0 until out.w) {
             out.px[y * out.w + x] = sample(img, (x + 0.5f) * sx - 0.5f, fy)
         }
-    }
+    } }
     return out
 }
 
@@ -132,7 +132,7 @@ fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
     val tmp = FloatArray(w * h)
     val out = FloatArray(w * h)
     val norm = 1f / (2 * r + 1)
-    for (y in 0 until h) {
+    Par.rows(h) { ya, yb -> for (y in ya until yb) {
         val row = y * w
         var acc = 0f
         for (k in -r..r) acc += src[row + k.coerceIn(0, w - 1)]
@@ -142,8 +142,8 @@ fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
             val sub = (x - r).coerceAtLeast(0)
             acc += src[row + add] - src[row + sub]
         }
-    }
-    for (x in 0 until w) {
+    } }
+    Par.rows(w) { xa, xb -> for (x in xa until xb) {
         var acc = 0f
         for (k in -r..r) acc += tmp[k.coerceIn(0, h - 1) * w + x]
         for (y in 0 until h) {
@@ -152,7 +152,7 @@ fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
             val sub = (y - r).coerceAtLeast(0)
             acc += tmp[add * w + x] - tmp[sub * w + x]
         }
-    }
+    } }
     return out
 }
 
@@ -168,16 +168,16 @@ fun planes(img: Img): Array<FloatArray> {
     val n = img.w * img.h
     val r = FloatArray(n); val g = FloatArray(n); val b = FloatArray(n)
     val inv = 1f / 255f
-    for (i in 0 until n) {
+    Par.rows(n) { a, z -> for (i in a until z) {
         val c = img.px[i]
         r[i] = red(c) * inv; g[i] = green(c) * inv; b[i] = blue(c) * inv
-    }
+    } }
     return arrayOf(r, g, b)
 }
 
 fun fromPlanes(w: Int, h: Int, p: Array<FloatArray>): Img {
     val out = Img(w, h)
-    for (i in 0 until w * h) out.px[i] = rgb(p[0][i] * 255f, p[1][i] * 255f, p[2][i] * 255f)
+    Par.rows(w * h) { a, z -> for (i in a until z) out.px[i] = rgb(p[0][i] * 255f, p[1][i] * 255f, p[2][i] * 255f) }
     return out
 }
 
@@ -189,10 +189,10 @@ fun blurImg(img: Img, r: Int): Img {
 /** out = mix(base, effect, mask[i] * amount). Mask may be null (= 1 everywhere). */
 fun blendMask(base: Img, effect: Img, mask: FloatArray?, amount: Float): Img {
     val out = Img(base.w, base.h)
-    for (i in out.px.indices) {
+    Par.rows(out.px.size) { a, z -> for (i in a until z) {
         val m = (mask?.get(i) ?: 1f) * amount
         out.px[i] = mix(base.px[i], effect.px[i], m)
-    }
+    } }
     return out
 }
 

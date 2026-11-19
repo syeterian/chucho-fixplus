@@ -122,6 +122,7 @@ private val toolIcons: Map<ToolId, ImageVector> = mapOf(
 fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
     var comparing by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
+    val toolScroll = rememberScrollState()
     val session = vm.session
 
     BackHandler {
@@ -246,7 +247,7 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
         Column(Modifier.fillMaxWidth().background(Palette.Surface)) {
             if (session == null) {
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().horizontalScroll(toolScroll).padding(horizontal = 6.dp, vertical = 8.dp),
                 ) {
                     for (t in ToolId.entries) ToolButton(toolIcons.getValue(t), t.label) { vm.startTool(t) }
                 }

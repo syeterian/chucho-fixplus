@@ -79,25 +79,17 @@ object FaceShape {
 
         k(FaceKnob.HEAD).takeIf { it != 0f }?.let { field.scaleAt(c.x, c.y - fh * 0.05f, max(fw, fh) * 0.95f, it * 0.16f) }
 
+        // One smooth squeeze per knob (no per-point bumps, so walls and door frames stay straight).
         k(FaceKnob.SLIM).takeIf { it != 0f }?.let { s ->
-            for (p in f.face) {
-                if (p.y < c.y - fh * 0.12f) continue
-                field.translate(p.x, p.y, fw * 0.24f, (c.x - p.x) * 0.10f * s, 0f)
-            }
+            field.squeezeX(c.x, c.y + fh * 0.16f, fw * 0.8f, fh * 0.58f, s * 0.17f)
         }
         k(FaceKnob.VJAW).takeIf { it != 0f }?.let { s ->
-            for (p in f.face) {
-                if (p.y < c.y + fh * 0.12f) continue
-                val side = (c.x - p.x) / (fw / 2f)
-                if (abs(side) < 0.15f) continue
-                field.translate(p.x, p.y, fw * 0.2f, (c.x - p.x) * 0.13f * s, -fh * 0.02f * s * abs(side))
-            }
+            field.squeezeX(c.x, c.y + fh * 0.4f, fw * 0.72f, fh * 0.36f, s * 0.22f)
+            val chin = f.face.maxBy { it.y }
+            field.translate(chin.x, chin.y, fw * 0.3f, 0f, -fh * 0.012f * s)
         }
         k(FaceKnob.CHEEKS).takeIf { it != 0f }?.let { s ->
-            for (p in f.face) {
-                if (abs(p.y - (c.y - fh * 0.02f)) > fh * 0.12f) continue
-                field.translate(p.x, p.y, fw * 0.2f, (c.x - p.x) * 0.08f * s, 0f)
-            }
+            field.squeezeX(c.x, c.y - fh * 0.02f, fw * 0.78f, fh * 0.22f, s * 0.12f)
         }
         k(FaceKnob.CHIN).takeIf { it != 0f }?.let { s ->
             val chin = f.face.maxBy { it.y }

@@ -48,8 +48,9 @@ class WarpField(val w: Int, val h: Int) {
             System.arraycopy(dx, (by0 + yy) * w + bx0, odx, yy * bw, bw)
             System.arraycopy(dy, (by0 + yy) * w + bx0, ody, yy * bw, bw)
         }
+        Par.rows(y1 - y0 + 1) { ra, rb ->
         val o = FloatArray(2)
-        for (y in y0..y1) {
+        for (y in y0 + ra until y0 + rb) {
             for (x in x0..x1) {
                 o[0] = 0f; o[1] = 0f
                 if (!f.at(x.toFloat(), y.toFloat(), o)) continue
@@ -70,17 +71,20 @@ class WarpField(val w: Int, val h: Int) {
                 dy[i] = o[1] + sdy
             }
         }
+        }
     }
 
     fun render(src: Img): Img {
         require(src.w == w && src.h == h)
         val out = Img(w, h)
-        for (y in 0 until h) {
-            val row = y * w
-            for (x in 0 until w) {
-                val i = row + x
-                val ddx = dx[i]; val ddy = dy[i]
-                out.px[i] = if (ddx == 0f && ddy == 0f) src.px[i] else sample(src, x + ddx, y + ddy)
+        Par.rows(h) { ya, yb ->
+            for (y in ya until yb) {
+                val row = y * w
+                for (x in 0 until w) {
+                    val i = row + x
+                    val ddx = dx[i]; val ddy = dy[i]
+                    out.px[i] = if (ddx == 0f && ddy == 0f) src.px[i] else sample(src, x + ddx, y + ddy)
+                }
             }
         }
         return out

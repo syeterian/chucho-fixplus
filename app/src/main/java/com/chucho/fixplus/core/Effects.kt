@@ -163,7 +163,7 @@ object Background {
         val out = Img(img.w, img.h)
         val w = img.w; val h = img.h
         val bgSource: Img? = if (mode == BgMode.BLUR) blurred() else null
-        for (y in 0 until h) for (x in 0 until w) {
+        Par.rows(h) { ya, yb -> for (y in ya until yb) for (x in 0 until w) {
             val i = y * w + x
             val c = img.px[i]
             val bg = when (mode) {
@@ -177,7 +177,7 @@ object Background {
             val keep = person[i]
             val withBg = mix(bg, c, keep)
             out.px[i] = mix(c, withBg, amount)
-        }
+        } }
         return out
     }
 }

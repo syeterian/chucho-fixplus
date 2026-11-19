@@ -66,7 +66,7 @@ object Adjust {
         val cx = w / 2f; val cy = h / 2f
         val diag = sqrt(cx * cx + cy * cy)
         val out = Img(w, h)
-        for (y in 0 until h) for (x in 0 until w) {
+        Par.rows(h) { ya, yb -> for (y in ya until yb) for (x in 0 until w) {
             val i = y * w + x
             var r = pl[0][i]; var g = pl[1][i]; var b = pl[2][i]
 
@@ -112,7 +112,7 @@ object Adjust {
                 r += nz; g += nz; b += nz
             }
             out.px[i] = rgb(r * 255f, g * 255f, b * 255f)
-        }
+        } }
         return out
     }
 }

@@ -18,7 +18,11 @@ import java.io.FileOutputStream
 import kotlin.math.max
 
 object ImageIO {
-    const val MAX_SIDE = 2048
+    /** 3072 px on phones with a big memory budget (e.g. S25 Ultra), else 2048. */
+    fun maxSide(ctx: Context): Int {
+        val am = ctx.getSystemService(android.app.ActivityManager::class.java)
+        return if (am != null && am.largeMemoryClass >= 512) 3072 else 2048
+    }
 
     fun toBitmap(img: Img): Bitmap = Bitmap.createBitmap(img.px, img.w, img.h, Bitmap.Config.ARGB_8888)
 
@@ -33,6 +37,7 @@ object ImageIO {
 
     /** Decode a photo, respect its EXIF rotation and cap it at MAX_SIDE. */
     fun load(ctx: Context, uri: Uri): Img {
+        val MAX_SIDE = maxSide(ctx)
         val cr = ctx.contentResolver
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         cr.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
