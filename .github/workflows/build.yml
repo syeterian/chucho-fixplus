@@ -57,7 +57,6 @@ jobs:
           retention-days: 3
 
   emulator-check:
-    needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -77,10 +76,13 @@ jobs:
       - name: Run every tool on a real Android emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: 30
           arch: x86_64
-          target: google_apis
-          ram-size: 4096M
+          target: default
+          ram-size: 3072M
+          heap-size: 1024M
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -no-snapshot
           disable-animations: true
           script: gradle :app:connectedDebugAndroidTest --stacktrace
       - uses: actions/upload-artifact@v4
