@@ -1,6 +1,30 @@
 package com.chucho.fixplus.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.Compare
+import androidx.compose.material.icons.outlined.Crop
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Face
+import androidx.compose.material.icons.outlined.FileDownload
+import androidx.compose.material.icons.outlined.FormatColorFill
+import androidx.compose.material.icons.outlined.Gesture
+import androidx.compose.material.icons.outlined.Healing
+import androidx.compose.material.icons.outlined.Height
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PhotoFilter
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.Wallpaper
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -25,24 +49,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Compare
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Face
-import androidx.compose.material.icons.filled.FormatColorFill
-import androidx.compose.material.icons.filled.Gesture
-import androidx.compose.material.icons.filled.Healing
-import androidx.compose.material.icons.filled.Height
-import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhotoFilter
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -102,189 +110,362 @@ import com.chucho.fixplus.editor.TouchKind
 import kotlinx.coroutines.delay
 
 private val toolIcons: Map<ToolId, ImageVector> = mapOf(
-    ToolId.AUTO to Icons.Filled.AutoAwesome,
-    ToolId.FACE to Icons.Filled.Face,
-    ToolId.BODY to Icons.Filled.AccessibilityNew,
-    ToolId.RESHAPE to Icons.Filled.Gesture,
-    ToolId.STRETCH to Icons.Filled.Height,
-    ToolId.RETOUCH to Icons.Filled.Healing,
-    ToolId.MAKEUP to Icons.Filled.Palette,
-    ToolId.RECOLOR to Icons.Filled.FormatColorFill,
-    ToolId.BACKGROUND to Icons.Filled.Wallpaper,
-    ToolId.EFFECTS to Icons.Filled.AutoFixHigh,
-    ToolId.FILTERS to Icons.Filled.PhotoFilter,
-    ToolId.ADJUST to Icons.Filled.Tune,
-    ToolId.TEXT to Icons.Filled.TextFields,
-    ToolId.CROP to Icons.Filled.Crop,
+    ToolId.AUTO to Icons.Outlined.AutoAwesome,
+    ToolId.FACE to Icons.Outlined.Face,
+    ToolId.BODY to Icons.Outlined.AccessibilityNew,
+    ToolId.RESHAPE to Icons.Outlined.Gesture,
+    ToolId.STRETCH to Icons.Outlined.Height,
+    ToolId.RETOUCH to Icons.Outlined.Healing,
+    ToolId.MAKEUP to Icons.Outlined.Palette,
+    ToolId.RECOLOR to Icons.Outlined.FormatColorFill,
+    ToolId.BACKGROUND to Icons.Outlined.Wallpaper,
+    ToolId.EFFECTS to Icons.Outlined.AutoFixHigh,
+    ToolId.FILTERS to Icons.Outlined.PhotoFilter,
+    ToolId.ADJUST to Icons.Outlined.Tune,
+    ToolId.TEXT to Icons.Outlined.TextFields,
+    ToolId.CROP to Icons.Outlined.Crop,
 )
+
+private enum class Group(val label: String, val tools: List<ToolId>) {
+    BEAUTY("Beauty", listOf(ToolId.AUTO, ToolId.FACE, ToolId.RETOUCH, ToolId.MAKEUP, ToolId.RECOLOR)),
+    BODY("Body", listOf(ToolId.BODY, ToolId.RESHAPE, ToolId.STRETCH)),
+    LOOK("Look", listOf(ToolId.FILTERS, ToolId.EFFECTS, ToolId.BACKGROUND, ToolId.ADJUST)),
+    EDIT("Edit", listOf(ToolId.CROP, ToolId.TEXT)),
+}
 
 @Composable
 fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
     var comparing by remember { mutableStateOf(false) }
     var confirmExit by remember { mutableStateOf(false) }
-    val toolScroll = rememberScrollState()
+    var showSave by remember { mutableStateOf(false) }
+    var group by rememberSaveable { mutableStateOf(Group.BEAUTY) }
+    var showHint by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { delay(5000); showHint = false }
     val session = vm.session
 
     BackHandler {
         when {
+            showSave -> showSave = false
             session != null -> vm.cancel()
             vm.edited -> confirmExit = true
             else -> onExit()
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Palette.Bg).statusBarsPadding().navigationBarsPadding()) {
-        // ---- top bar
-        Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { if (session != null) vm.cancel() else if (vm.edited) confirmExit = true else onExit() }) {
-                Icon(Icons.Filled.Close, "Close", tint = Palette.Text)
-            }
-            val undoOn = if (session != null) vm.canStepUndo else vm.canUndo
-            val redoOn = if (session != null) vm.canStepRedo else vm.canRedo
-            IconButton(onClick = { if (session != null) vm.undoStep() else vm.undo() }, enabled = undoOn) {
-                Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (undoOn) Palette.Text else Palette.Line)
-            }
-            IconButton(onClick = { if (session != null) vm.redoStep() else vm.redo() }, enabled = redoOn) {
-                Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (redoOn) Palette.Text else Palette.Line)
-            }
-            Spacer(Modifier.weight(1f))
-            Box(
-                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pointerInput(Unit) {
-                    detectTapGestures(onPress = { comparing = true; tryAwaitRelease(); comparing = false })
-                },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Compare, "Hold to compare", tint = if (comparing) Palette.Pink else Palette.Text) }
-            IconButton(onClick = vm::share, enabled = session == null) { Icon(Icons.Filled.Share, "Share", tint = Palette.Text) }
-            Spacer(Modifier.width(4.dp))
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(Palette.gradient)
-                    .clickable(enabled = session == null) { vm.save() }
-                    .padding(horizontal = 18.dp, vertical = 9.dp)
-            ) { Text("Save", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
-            Spacer(Modifier.width(8.dp))
-        }
-
-        // ---- photo
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val bmp = if (comparing) vm.beforeBitmap else vm.display
-            if (bmp != null) {
-                val tick = vm.tick
-                ImageCanvas(
-                    bitmap = bmp,
-                    touchEnabled = !comparing && session?.acceptsTouch == true,
-                    onTouch = { k, p ->
-                        vm.touch(TouchEv(when (k) { 0 -> TouchKind.DOWN; 1 -> TouchKind.MOVE; else -> TouchKind.UP }, p.x, p.y))
-                    },
-                    modifier = Modifier.fillMaxSize(),
-                    onHold = { comparing = it },
-                    overlay = { m ->
-                        if (comparing || tick < 0) return@ImageCanvas
-                        when (val s = session) {
-                            is StretchSession -> {
-                                val w = bmp.width.toFloat()
-                                for (y in listOf(s.topShown, s.bottomShown)) {
-                                    val a = m.toScreen(0f, y); val b = m.toScreen(w, y)
-                                    drawLine(Palette.Pink, a, b, strokeWidth = 3.dp.toPx())
-                                    drawCircle(Color.White, 9.dp.toPx(), Offset((a.x + b.x) / 2f, a.y))
-                                    drawCircle(Palette.Pink, 6.dp.toPx(), Offset((a.x + b.x) / 2f, a.y))
-                                }
-                                val t = m.toScreen(0f, s.topShown); val b = m.toScreen(w, s.bottomShown)
-                                drawRect(Palette.Pink.copy(alpha = 0.10f), t, Size(b.x - t.x, b.y - t.y))
-                            }
-                            is CropSession -> {
-                                val r = s.rect()
-                                val tl = m.toScreen(r[0], r[1]); val br = m.toScreen(r[0] + r[2], r[1] + r[3])
-                                val full0 = m.toScreen(0f, 0f); val full1 = m.toScreen(bmp.width.toFloat(), bmp.height.toFloat())
-                                val dim = Color(0xAA000000)
-                                drawRect(dim, full0, Size(full1.x - full0.x, tl.y - full0.y))
-                                drawRect(dim, Offset(full0.x, br.y), Size(full1.x - full0.x, full1.y - br.y))
-                                drawRect(dim, Offset(full0.x, tl.y), Size(tl.x - full0.x, br.y - tl.y))
-                                drawRect(dim, Offset(br.x, tl.y), Size(full1.x - br.x, br.y - tl.y))
-                                drawRect(Color.White, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(2.dp.toPx()))
-                                for (k in 1..2) {
-                                    val x = tl.x + (br.x - tl.x) * k / 3f; val y = tl.y + (br.y - tl.y) * k / 3f
-                                    drawLine(Color(0x66FFFFFF), Offset(x, tl.y), Offset(x, br.y), 1.dp.toPx())
-                                    drawLine(Color(0x66FFFFFF), Offset(tl.x, y), Offset(br.x, y), 1.dp.toPx())
-                                }
-                            }
-                            else -> {}
-                        }
-                        val p = vm.brush
-                        val s = session
-                        if (p != null && s != null && s.cursorRadius > 0f) {
-                            val c = m.toScreen(p.x, p.y)
-                            drawCircle(Color.White, s.cursorRadius * m.scale, c, style = Stroke(1.5.dp.toPx()))
-                            drawCircle(Color(0x55000000), s.cursorRadius * m.scale + 1.5.dp.toPx(), c, style = Stroke(1.dp.toPx()))
-                        }
-                    },
-                )
-            }
-            if (comparing) {
-                Text(
-                    if (session != null) "Before this tool" else "Before", color = Color.White, fontSize = 12.sp,
-                    modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).clip(RoundedCornerShape(50))
-                        .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
-            vm.busy?.let { label ->
-                Column(
-                    Modifier.clip(RoundedCornerShape(18.dp)).background(Color(0xE6141218)).padding(horizontal = 24.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+            // ---- top bar: close · [undo | redo | compare] · save
+            Row(Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(88.dp), contentAlignment = Alignment.CenterStart) {
+                    if (session == null) RoundIcon(Icons.Filled.Close, "Close") { if (vm.edited) confirmExit = true else onExit() }
+                }
+                Spacer(Modifier.weight(1f))
+                val undoOn = if (session != null) vm.canStepUndo else vm.canUndo
+                val redoOn = if (session != null) vm.canStepRedo else vm.canRedo
+                Row(
+                    Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Palette.Velvet)
+                        .border(1.dp, Palette.Hairline, RoundedCornerShape(20.dp)).padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    CircularProgressIndicator(color = Palette.Pink, strokeWidth = 3.dp, modifier = Modifier.size(30.dp))
-                    Spacer(Modifier.height(10.dp))
-                    Text(label, color = Palette.Text, fontSize = 13.sp)
+                    PillIcon(Icons.AutoMirrored.Filled.Undo, if (session != null) "Undo last change" else "Undo", undoOn) {
+                        if (session != null) vm.undoStep() else vm.undo()
+                    }
+                    PillDivider()
+                    PillIcon(Icons.AutoMirrored.Filled.Redo, "Redo", redoOn) { if (session != null) vm.redoStep() else vm.redo() }
+                    PillDivider()
+                    Box(
+                        Modifier.size(44.dp, 40.dp).pointerInput(Unit) {
+                            detectTapGestures(onPress = { comparing = true; tryAwaitRelease(); comparing = false })
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Outlined.Compare, "Hold to compare", tint = if (comparing) Palette.Blush else Palette.Pearl, modifier = Modifier.size(20.dp)) }
+                }
+                Spacer(Modifier.weight(1f))
+                Box(Modifier.width(88.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (session == null) {
+                        Box(
+                            Modifier.height(40.dp).clip(RoundedCornerShape(20.dp)).background(Palette.Blush)
+                                .clickable { showSave = true }.padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) { Text("Save", color = Palette.BlushInk, fontWeight = FontWeight.SemiBold, fontSize = 15.sp) }
+                    }
                 }
             }
-            vm.message?.let { msg ->
-                LaunchedEffect(msg) { delay(3500); if (vm.message == msg) vm.message = null }
-                Text(
-                    msg, color = Palette.Text, fontSize = 13.sp,
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(14.dp))
-                        .background(Palette.Surface2).clickable { vm.message = null }.padding(horizontal = 16.dp, vertical = 12.dp)
-                )
-            }
-        }
 
-        // ---- bottom
-        Column(Modifier.fillMaxWidth().background(Palette.Surface)) {
+            // ---- photo
+            Box(
+                Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp)
+                    .clip(RoundedCornerShape(24.dp)).background(Palette.Velvet),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bmp = if (comparing) vm.beforeBitmap else vm.display
+                if (bmp != null) {
+                    val tick = vm.tick
+                    ImageCanvas(
+                        bitmap = bmp,
+                        touchEnabled = !comparing && session?.acceptsTouch == true,
+                        onTouch = { k, p ->
+                            vm.touch(TouchEv(when (k) { 0 -> TouchKind.DOWN; 1 -> TouchKind.MOVE; else -> TouchKind.UP }, p.x, p.y))
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        onHold = { comparing = it; if (it) showHint = false },
+                        overlay = { m ->
+                            if (comparing || tick < 0) return@ImageCanvas
+                            when (val s = session) {
+                                is StretchSession -> {
+                                    val w = bmp.width.toFloat()
+                                    val t = m.toScreen(0f, s.topShown); val b = m.toScreen(w, s.bottomShown)
+                                    drawRect(Palette.Blush.copy(alpha = 0.12f), t, Size(b.x - t.x, b.y - t.y))
+                                    for (y in listOf(s.topShown, s.bottomShown)) {
+                                        val a = m.toScreen(0f, y); val e = m.toScreen(w, y)
+                                        drawLine(Palette.Blush, a, e, strokeWidth = 2.dp.toPx())
+                                        drawCircle(Palette.Pearl, 11.dp.toPx(), Offset((a.x + e.x) / 2f, a.y))
+                                        drawCircle(Palette.Blush, 5.dp.toPx(), Offset((a.x + e.x) / 2f, a.y))
+                                    }
+                                }
+                                is CropSession -> {
+                                    val r = s.rect()
+                                    val tl = m.toScreen(r[0], r[1]); val br = m.toScreen(r[0] + r[2], r[1] + r[3])
+                                    val f0 = m.toScreen(0f, 0f); val f1 = m.toScreen(bmp.width.toFloat(), bmp.height.toFloat())
+                                    val dim = Color(0xB30E0C10)
+                                    drawRect(dim, f0, Size(f1.x - f0.x, tl.y - f0.y))
+                                    drawRect(dim, Offset(f0.x, br.y), Size(f1.x - f0.x, f1.y - br.y))
+                                    drawRect(dim, Offset(f0.x, tl.y), Size(tl.x - f0.x, br.y - tl.y))
+                                    drawRect(dim, Offset(br.x, tl.y), Size(f1.x - br.x, br.y - tl.y))
+                                    drawRect(Palette.Pearl, tl, Size(br.x - tl.x, br.y - tl.y), style = Stroke(1.5.dp.toPx()))
+                                    for (k in 1..2) {
+                                        val x = tl.x + (br.x - tl.x) * k / 3f; val y = tl.y + (br.y - tl.y) * k / 3f
+                                        drawLine(Color(0x55F5F2F7), Offset(x, tl.y), Offset(x, br.y), 1.dp.toPx())
+                                        drawLine(Color(0x55F5F2F7), Offset(tl.x, y), Offset(br.x, y), 1.dp.toPx())
+                                    }
+                                    val c = 18.dp.toPx(); val sw = 4.dp.toPx()
+                                    for ((px, py, dx, dy) in listOf(
+                                        listOf(tl.x, tl.y, 1f, 1f), listOf(br.x, tl.y, -1f, 1f), listOf(tl.x, br.y, 1f, -1f), listOf(br.x, br.y, -1f, -1f),
+                                    )) {
+                                        drawLine(Palette.Pearl, Offset(px, py), Offset(px + c * dx, py), sw, cap = StrokeCap.Round)
+                                        drawLine(Palette.Pearl, Offset(px, py), Offset(px, py + c * dy), sw, cap = StrokeCap.Round)
+                                    }
+                                }
+                                else -> {}
+                            }
+                            val p = vm.brush
+                            val s = session
+                            if (p != null && s != null && s.cursorRadius > 0f) {
+                                val c = m.toScreen(p.x, p.y)
+                                drawCircle(Color(0x66000000), s.cursorRadius * m.scale + 1.5.dp.toPx(), c, style = Stroke(1.dp.toPx()))
+                                drawCircle(Palette.Pearl, s.cursorRadius * m.scale, c, style = Stroke(1.5.dp.toPx()))
+                            }
+                        },
+                    )
+                }
+                if (comparing) {
+                    Chip(if (session != null) "Before this tool" else "Before", Modifier.align(Alignment.TopCenter).padding(12.dp))
+                } else if (showHint && session == null && vm.busy == null) {
+                    Chip("Hold photo to compare", Modifier.align(Alignment.BottomCenter).padding(14.dp))
+                }
+                vm.busy?.let { label ->
+                    Column(
+                        Modifier.clip(RoundedCornerShape(20.dp)).background(Color(0xEB17151B)).padding(horizontal = 26.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        CircularProgressIndicator(color = Palette.Blush, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
+                        Spacer(Modifier.height(12.dp))
+                        Text(label, color = Palette.Pearl, fontSize = 14.sp)
+                    }
+                }
+                vm.message?.let { msg ->
+                    LaunchedEffect(msg) { delay(3500); if (vm.message == msg) vm.message = null }
+                    Text(
+                        msg, color = Palette.Pearl, fontSize = 14.sp,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp).clip(RoundedCornerShape(16.dp))
+                            .background(Palette.Smoke).clickable { vm.message = null }.padding(horizontal = 16.dp, vertical = 12.dp)
+                    )
+                }
+            }
+
+            // ---- bottom
             if (session == null) {
-                Text(
-                    "Tip: press and hold the photo to see the before",
-                    color = Palette.Muted, fontSize = 11.sp,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
                 Row(
-                    Modifier.fillMaxWidth().horizontalScroll(toolScroll).padding(horizontal = 6.dp, vertical = 8.dp),
+                    Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
-                    for (t in ToolId.entries) ToolButton(toolIcons.getValue(t), t.label) { vm.startTool(t) }
+                    for (g in Group.entries) {
+                        val sel = g == group
+                        Column(
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { group = g }.padding(vertical = 4.dp),
+                            horizontalAlignment = Alignment.Start,
+                        ) {
+                            Text(g.label, color = if (sel) Palette.Pearl else Palette.Muted, fontSize = 15.sp,
+                                fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium)
+                            Spacer(Modifier.height(8.dp))
+                            Box(Modifier.width(if (sel) 24.dp else 0.dp).height(2.dp).clip(RoundedCornerShape(1.dp)).background(Palette.Blush))
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp),
+                    horizontalArrangement = if (group.tools.size >= 5) Arrangement.SpaceBetween else Arrangement.spacedBy(8.dp),
+                ) {
+                    for (t in group.tools) ToolButton(toolIcons.getValue(t), t.label, accent = t == ToolId.AUTO) { vm.startTool(t) }
                 }
             } else {
-                Spacer(Modifier.height(6.dp))
-                androidx.compose.runtime.CompositionLocalProvider(LocalCheckpoint provides vm::checkpoint) {
-                    ToolPanel(vm, session)
-                }
-                Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = vm::cancel) { Icon(Icons.Filled.Close, "Cancel", tint = Palette.Text) }
-                    Spacer(Modifier.weight(1f))
-                    Text(session.tool.label, color = Palette.Text, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = vm::apply) { Icon(Icons.Filled.Check, "Apply", tint = Palette.Pink) }
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 14.dp)
+                        .clip(RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)).background(Palette.Velvet)
+                        .padding(top = 16.dp, bottom = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalCheckpoint provides vm::checkpoint) {
+                        ToolPanel(vm, session)
+                    }
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RoundIcon(Icons.Filled.Close, "Cancel") { vm.cancel() }
+                        Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(session.tool.label, color = Palette.Pearl, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                            if (vm.canStepUndo) {
+                                Text("Reset", color = Palette.Blush, fontSize = 12.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { vm.resetSession() }.padding(horizontal = 8.dp, vertical = 2.dp))
+                            }
+                        }
+                        Box(
+                            Modifier.size(48.dp).clip(CircleShape).background(Palette.Blush).clickable { vm.apply() }
+                                .semantics { contentDescription = "Apply" },
+                            contentAlignment = Alignment.Center,
+                        ) { Icon(Icons.Filled.Check, null, tint = Palette.BlushInk, modifier = Modifier.size(22.dp)) }
+                    }
                 }
             }
         }
+
+        if (showSave) SaveSheet(vm) { showSave = false }
     }
 
     if (confirmExit) {
         AlertDialog(
             onDismissRequest = { confirmExit = false },
-            title = { Text("Leave without saving?") },
-            text = { Text("Your edits on this photo will be lost.") },
-            confirmButton = { TextButton(onClick = { confirmExit = false; vm.save { onExit() } }) { Text("Save & close") } },
+            title = { Text("Leave without saving?", color = Palette.Pearl) },
+            text = { Text("Your edits on this photo will be lost.", color = Palette.Muted) },
+            confirmButton = { TextButton(onClick = { confirmExit = false; vm.save { onExit() } }) { Text("Save & close", color = Palette.Blush) } },
             dismissButton = { TextButton(onClick = { confirmExit = false; onExit() }) { Text("Discard", color = Palette.Muted) } },
-            containerColor = Palette.Surface2,
+            containerColor = Palette.Velvet,
+            shape = RoundedCornerShape(28.dp),
         )
+    }
+}
+
+@Composable
+private fun RoundIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).clickable(onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = Palette.Pearl, modifier = Modifier.size(22.dp)) }
+}
+
+@Composable
+private fun PillIcon(icon: ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.size(44.dp, 40.dp).clickable(enabled = enabled, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(icon, null, tint = if (enabled) Palette.Pearl else Palette.Faint, modifier = Modifier.size(20.dp)) }
+}
+
+@Composable
+private fun PillDivider() {
+    Box(Modifier.width(1.dp).height(18.dp).background(Color(0x1AFFFFFF)))
+}
+
+@Composable
+private fun Chip(text: String, modifier: Modifier) {
+    Text(
+        text, color = Palette.Pearl, fontSize = 12.sp,
+        modifier = modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xB80E0C10)).padding(horizontal = 14.dp, vertical = 8.dp),
+    )
+}
+
+@Composable
+private fun SaveSheet(vm: EditorViewModel, onDismiss: () -> Unit) {
+    var social by remember { mutableStateOf(false) }
+    val quiet = remember { MutableInteractionSource() }
+    Box(
+        Modifier.fillMaxSize().background(Color(0x8C08070A)).clickable(interactionSource = quiet, indication = null) { onDismiss() },
+        contentAlignment = Alignment.BottomCenter,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp)).background(Palette.Velvet)
+                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+                .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
+            Box(Modifier.align(Alignment.CenterHorizontally).width(40.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(Palette.Track))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                vm.display?.let {
+                    Image(it.asImageBitmap(), null, contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(84.dp, 108.dp).clip(RoundedCornerShape(16.dp)))
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Looking good.", color = Palette.Pearl, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.4).sp)
+                    val n = vm.editCount
+                    val size = vm.currentSize
+                    Text(
+                        (if (n == 0) "No edits yet" else if (n == 1) "1 edit" else "$n edits") +
+                            (size?.let { " · ${it.first} × ${it.second} px" } ?: ""),
+                        color = Palette.Muted, fontSize = 14.sp,
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Size", color = Palette.Muted, fontSize = 13.sp)
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Ink).padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SizeOption("Full quality", vm.currentSize?.let { "${maxOf(it.first, it.second)} px" } ?: "", !social, Modifier.weight(1f)) { social = false }
+                    SizeOption("For social", "1080 px wide", social, Modifier.weight(1f)) { social = true }
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(18.dp)).background(Palette.Blush)
+                        .clickable { vm.save(social) { onDismiss() } },
+                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Outlined.FileDownload, null, tint = Palette.BlushInk, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("Save to Photos", color = Palette.BlushInk, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SheetButton(Icons.Outlined.Share, "Share", Modifier.weight(1f)) { vm.share(social); onDismiss() }
+                    SheetButton(Icons.Outlined.Edit, "Keep editing", Modifier.weight(1f)) { onDismiss() }
+                }
+            }
+            Text("Saves to Pictures › Chucho Fix+", color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+        }
+    }
+}
+
+@Composable
+private fun SizeOption(title: String, sub: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Column(
+        modifier.height(52.dp).clip(RoundedCornerShape(14.dp)).background(if (selected) Palette.Smoke else Color.Transparent)
+            .clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        Text(title, color = if (selected) Palette.Pearl else Palette.Muted, fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+        Text(sub, color = Palette.Muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun SheetButton(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.height(52.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Smoke).clickable(onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, tint = Palette.Pearl, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = Palette.Pearl, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -428,9 +609,4 @@ private fun BrushRow(size: Float, onSize: (Float) -> Unit, erase: Boolean, onEra
         if (hint != null) Text(hint, color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.padding(start = 6.dp))
     }
     ValueSlider("Brush size", size, false, onSize)
-}
-
-@Composable
-private fun Hint(text: String) {
-    Text(text, color = Palette.Muted, fontSize = 12.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp))
 }

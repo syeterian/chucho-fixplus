@@ -46,6 +46,12 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var filterThumbs by mutableStateOf<List<Bitmap>>(emptyList())
         private set
+    /** How many tool edits are applied to this photo right now. */
+    var editCount by mutableStateOf(0)
+        private set
+    /** Photos saved by this app, newest first, for the home screen. */
+    var recent by mutableStateOf<List<Pair<Uri, Bitmap>>>(emptyList())
+        private set
     /** The photo as it was when the open tool started (for hold-to-compare inside a tool). */
     var sessionBefore by mutableStateOf<Bitmap?>(null)
         private set
@@ -109,7 +115,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             val img = runCatching { withContext(Dispatchers.IO) { ImageIO.load(getApplication(), uri) } }
             busy = null
             img.onSuccess {
-                undo.clear(); redo.clear(); session = null
+                undo.clear(); redo.clear(); session = null; editCount = 0
                 setCurrent(it)
                 original = display
                 edited = false
@@ -208,6 +214,25 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         syncSteps()
     }
 
+    /** Back to how the tool started (recorded as an undo step, so it can be undone too). */
+    fun resetSession() {
+        val s = session ?: return
+        val first = steps.firstOrNull() ?: return
+        s.restore(first)
+        checkpoint()
+        rerender()
+    }
+
+    val currentSize: Pair<Int, Int>? get() = current?.let { it.w to it.h }
+
+    fun loadRecent() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val items = ImageIO.recentEdits(ctx).mapNotNull { u -> ImageIO.thumbnail(ctx, u, 360)?.let { u to it } }
+            withContext(Dispatchers.Main) { recent = items }
+        }
+    }
+
     fun undoStep() {
         val s = session ?: return
         if (steps.size < 2) return
@@ -258,6 +283,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 steps.clear(); redoSteps.clear(); syncSteps()
                 setCurrent(img)
                 edited = true
+                editCount++
                 syncHistory()
             }.onFailure { message = "Couldn't apply: ${it.message}" }
         }
@@ -267,6 +293,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (session != null || undo.isEmpty()) return
         current?.let { push(redo, it) }
         setCurrent(ImageIO.toImg(undo.removeLast()))
+        editCount = (editCount - 1).coerceAtLeast(0)
         syncHistory()
     }
 
@@ -274,6 +301,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         if (session != null || redo.isEmpty()) return
         current?.let { push(undo, it) }
         setCurrent(ImageIO.toImg(redo.removeLast()))
+        editCount++
         syncHistory()
     }
 
@@ -285,27 +313,28 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun syncHistory() { canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty() }
 
-    fun save(onSaved: () -> Unit = {}) {
-        val img = current ?: return
+    fun save(social: Boolean = false, onSaved: () -> Unit = {}) {
+        val full = current ?: return
         busy = "Saving…"
         viewModelScope.launch {
-            val r = runCatching { withContext(Dispatchers.IO) { ImageIO.saveToGallery(getApplication(), img) } }
+            val r = runCatching { withContext(Dispatchers.IO) { ImageIO.saveToGallery(getApplication(), if (social) ImageIO.forSocial(full) else full) } }
             busy = null
-            r.onSuccess { message = "Saved to Pictures › Chucho Fix+"; edited = false; onSaved() }
+            r.onSuccess { message = "Saved to Pictures › Chucho Fix+"; edited = false; loadRecent(); onSaved() }
                 .onFailure { message = "Couldn't save: ${it.message}" }
         }
     }
 
-    fun share() {
-        val img = current ?: return
+    fun share(social: Boolean = false) {
+        val full = current ?: return
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { ImageIO.share(getApplication(), img) } }
+            runCatching { withContext(Dispatchers.IO) { ImageIO.share(getApplication(), if (social) ImageIO.forSocial(full) else full) } }
                 .onFailure { message = "Couldn't share: ${it.message}" }
         }
     }
 
     fun close() {
         session = null; current = null; display = null; original = null
-        undo.clear(); redo.clear(); syncHistory(); edited = false
+        undo.clear(); redo.clear(); syncHistory(); edited = false; editCount = 0
+        loadRecent()
     }
 }

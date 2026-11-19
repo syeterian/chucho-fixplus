@@ -40,8 +40,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             ChuchoTheme {
                 var cameraUri by rememberSaveable { mutableStateOf<Uri?>(null) }
+                var autoAfterOpen by rememberSaveable { mutableStateOf(false) }
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-                    if (uri != null) vm.open(uri) { ok -> editing = ok }
+                    val auto = autoAfterOpen
+                    autoAfterOpen = false
+                    if (uri != null) vm.open(uri) { ok ->
+                        editing = ok
+                        if (ok && auto) vm.startTool(com.chucho.fixplus.editor.ToolId.AUTO)
+                    }
                 }
                 val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
                     val u = cameraUri
@@ -52,6 +58,7 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                         ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
                     ) storagePermission.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                    vm.loadRecent()
                 }
 
                 if (editing && vm.hasImage) {
@@ -59,7 +66,13 @@ class MainActivity : ComponentActivity() {
                 } else {
                     HomeScreen(
                         busy = vm.busy != null,
+                        recent = vm.recent,
                         onGallery = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onAuto = {
+                            autoAfterOpen = true
+                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                        },
+                        onRecent = { u -> vm.open(u) { ok -> editing = ok } },
                         onCamera = {
                             val u = ImageIO.newCameraUri(this)
                             cameraUri = u

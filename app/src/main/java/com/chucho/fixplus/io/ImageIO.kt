@@ -65,6 +65,34 @@ object ImageIO {
         return toImg(bmp)
     }
 
+    /** Scale down for social posts: 1080 px wide (never upscales). */
+    fun forSocial(img: Img): Img =
+        if (img.w <= 1080) img else com.chucho.fixplus.core.resize(img, 1080, (img.h * 1080f / img.w).toInt().coerceAtLeast(1))
+
+    /** Photos this app saved, newest first (readable without permission on Android 10+). */
+    fun recentEdits(ctx: Context, limit: Int = 9): List<Uri> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return emptyList()
+        val out = ArrayList<Uri>()
+        runCatching {
+            ctx.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID),
+                MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?",
+                arrayOf(Environment.DIRECTORY_PICTURES + "/Chucho Fix+%"),
+                MediaStore.Images.Media.DATE_ADDED + " DESC",
+            )?.use { c ->
+                while (c.moveToNext() && out.size < limit) {
+                    out.add(android.content.ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, c.getLong(0)))
+                }
+            }
+        }
+        return out
+    }
+
+    fun thumbnail(ctx: Context, uri: Uri, px: Int): Bitmap? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ctx.contentResolver.loadThumbnail(uri, android.util.Size(px, px), null) else null
+    }.getOrNull()
+
     /** Save as JPEG into Pictures/Chucho Fix+. Returns the new item's Uri. */
     fun saveToGallery(ctx: Context, img: Img): Uri {
         val bmp = toBitmap(img)
