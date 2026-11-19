@@ -58,6 +58,7 @@ fun ImageCanvas(
     onTouch: (kind: Int, p: Pt) -> Unit,
     modifier: Modifier = Modifier,
     overlay: DrawScope.(ViewMapper) -> Unit = {},
+    onHold: (Boolean) -> Unit = {},
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var pan by remember { mutableStateOf(Offset.Zero) }
@@ -66,6 +67,7 @@ fun ImageCanvas(
     val bh = bitmap.height
     val touchOn by rememberUpdatedState(touchEnabled)
     val onTouchNow by rememberUpdatedState(onTouch)
+    val onHoldNow by rememberUpdatedState(onHold)
     val dims by rememberUpdatedState(bw to bh)
 
     Canvas(
@@ -78,6 +80,34 @@ fun ImageCanvas(
                 var multi = false
                 if (brushing) onTouchNow(0, mapper().toImage(down.position))
                 down.consume()
+                if (!brushing) {
+                    // Hold still for a moment = show the "before" photo until the finger lifts.
+                    val quick: Boolean? = withTimeoutOrNull(260L) {
+                        var r: Boolean? = null
+                        while (r == null) {
+                            val ev = awaitPointerEvent()
+                            val pr = ev.changes.filter { it.pressed }
+                            r = when {
+                                pr.isEmpty() -> true
+                                pr.size >= 2 -> false
+                                (pr[0].position - down.position).getDistance() > 24f -> false
+                                else -> null
+                            }
+                        }
+                        r
+                    }
+                    if (quick == null) {
+                        onHoldNow(true)
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            ev.changes.forEach { it.consume() }
+                            if (ev.changes.none { it.pressed }) break
+                        }
+                        onHoldNow(false)
+                        return@awaitEachGesture
+                    }
+                    if (quick == true) return@awaitEachGesture
+                }
                 while (true) {
                     val event = awaitPointerEvent()
                     val pressed = event.changes.filter { it.pressed }

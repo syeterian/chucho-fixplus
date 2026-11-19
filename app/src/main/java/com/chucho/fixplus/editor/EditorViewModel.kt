@@ -46,10 +46,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var filterThumbs by mutableStateOf<List<Bitmap>>(emptyList())
         private set
+    /** The photo as it was when the open tool started (for hold-to-compare inside a tool). */
+    var sessionBefore by mutableStateOf<Bitmap?>(null)
+        private set
+    var canStepUndo by mutableStateOf(false)
+        private set
+    var canStepRedo by mutableStateOf(false)
+        private set
     /** Bumped on every display change so overlays redraw. */
     var tick by mutableStateOf(0)
         private set
 
+    private val steps = ArrayDeque<Any>()
+    private val redoSteps = ArrayDeque<Any>()
     private val undo = ArrayDeque<Img>()
     private val redo = ArrayDeque<Img>()
     private val lock = Mutex()
@@ -73,8 +82,13 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                     val t1 = System.nanoTime()
                     val bmp = ImageIO.toBitmap(out)
                     android.util.Log.d("ChuchoPerf", "${s.tool} render=${(t1 - t0) / 1_000_000}ms bitmap=${(System.nanoTime() - t1) / 1_000_000}ms ${out.w}x${out.h}")
+                    val gestureDone = s.wantsCheckpoint
+                    if (gestureDone) s.wantsCheckpoint = false
                     withContext(Dispatchers.Main) {
-                        if (session === s) { display = bmp; tick++ }
+                        if (session === s) {
+                            display = bmp; tick++
+                            if (gestureDone) checkpoint()
+                        }
                     }
                 } catch (t: Throwable) {
                     withContext(Dispatchers.Main) { message = "Something went wrong: ${t.message ?: t.javaClass.simpleName}" }
@@ -159,7 +173,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 s is BackgroundSession && s.person == null -> message = "Couldn't separate the person from the background."
             }
             brush = null
+            sessionBefore = display
             session = s
+            steps.clear(); redoSteps.clear()
+            s.snapshot()?.let { steps.addLast(it) }
+            syncSteps()
             if (s is FilterSession) makeThumbs(s)
             rerender()
         }
@@ -175,6 +193,38 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun rerender() { renders.trySend(Unit) }
 
+    /** Record an undo step for the open tool (after a slider release, a tap, or a finished stroke). */
+    fun checkpoint() {
+        val s = session ?: return
+        val snap = s.snapshot() ?: return
+        if (steps.lastOrNull() == snap) return
+        steps.addLast(snap)
+        while (steps.size > 50) steps.removeFirst()
+        redoSteps.clear()
+        syncSteps()
+    }
+
+    fun undoStep() {
+        val s = session ?: return
+        if (steps.size < 2) return
+        redoSteps.addLast(steps.removeLast())
+        s.restore(steps.last())
+        syncSteps(); rerender()
+    }
+
+    fun redoStep() {
+        val s = session ?: return
+        val next = redoSteps.removeLastOrNull() ?: return
+        steps.addLast(next)
+        s.restore(next)
+        syncSteps(); rerender()
+    }
+
+    private fun syncSteps() { canStepUndo = steps.size > 1; canStepRedo = redoSteps.isNotEmpty() }
+
+    /** What hold-to-compare shows: inside a tool, the photo before this tool; otherwise the original. */
+    val beforeBitmap: Bitmap? get() = if (session != null) sessionBefore ?: original else original
+
     fun touch(ev: TouchEv) {
         val s = session ?: return
         if (!s.acceptsTouch) return
@@ -185,6 +235,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     fun cancel() {
         session = null
+        steps.clear(); redoSteps.clear(); syncSteps()
         brush = null
         current?.let { display = ImageIO.toBitmap(it); tick++ }
     }
@@ -200,6 +251,7 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                 redo.clear()
                 session = null
                 brush = null
+                steps.clear(); redoSteps.clear(); syncSteps()
                 setCurrent(img)
                 edited = true
                 syncHistory()

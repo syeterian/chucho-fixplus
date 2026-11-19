@@ -22,6 +22,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,20 +33,25 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 
+/** Called after a finished change (slider released, pill or colour tapped) to record an undo step. */
+val LocalCheckpoint = staticCompositionLocalOf<() -> Unit> { {} }
+
 /** Slider with a label and a live value. Bipolar sliders run -100..100 with the thumb starting centred. */
 @Composable
 fun ValueSlider(label: String, value: Float, bipolar: Boolean, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val checkpoint = LocalCheckpoint.current
     Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(label, color = Palette.Muted, fontSize = 13.sp)
             Spacer(Modifier.weight(1f))
             val shown = (value * 100).roundToInt()
             Text(if (bipolar && shown > 0) "+$shown" else "$shown", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onChange(0f) }.padding(horizontal = 6.dp, vertical = 2.dp))
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onChange(0f); checkpoint() }.padding(horizontal = 6.dp, vertical = 2.dp))
         }
         Slider(
             value = value,
             onValueChange = { v -> onChange(if (bipolar && kotlin.math.abs(v) < 0.05f) 0f else v) },
+            onValueChangeFinished = checkpoint,
             valueRange = if (bipolar) -1f..1f else 0f..1f,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,
@@ -59,11 +65,12 @@ fun ValueSlider(label: String, value: Float, bipolar: Boolean, onChange: (Float)
 
 @Composable
 fun Pill(text: String, selected: Boolean, onClick: () -> Unit, dot: Boolean = false) {
+    val checkpoint = LocalCheckpoint.current
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
             .background(if (selected) Palette.Text else Palette.Surface2)
-            .clickable(onClick = onClick)
+            .clickable { onClick(); checkpoint() }
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -93,6 +100,7 @@ val Swatches = listOf(
 
 @Composable
 fun SwatchRow(selected: Int, onPick: (Int) -> Unit, colors: List<Int> = Swatches) {
+    val checkpoint = LocalCheckpoint.current
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -105,7 +113,7 @@ fun SwatchRow(selected: Int, onPick: (Int) -> Unit, colors: List<Int> = Swatches
                     .clip(CircleShape)
                     .background(Color(c))
                     .border(if (sel) 2.dp else 1.dp, if (sel) Palette.Pink else Color(0x33FFFFFF), CircleShape)
-                    .clickable { onPick(c) }
+                    .clickable { onPick(c); checkpoint() }
             )
         }
     }

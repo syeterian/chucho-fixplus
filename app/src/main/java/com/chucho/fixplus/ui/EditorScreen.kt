@@ -139,11 +139,13 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
             IconButton(onClick = { if (session != null) vm.cancel() else if (vm.edited) confirmExit = true else onExit() }) {
                 Icon(Icons.Filled.Close, "Close", tint = Palette.Text)
             }
-            IconButton(onClick = vm::undo, enabled = vm.canUndo && session == null) {
-                Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (vm.canUndo && session == null) Palette.Text else Palette.Line)
+            val undoOn = if (session != null) vm.canStepUndo else vm.canUndo
+            val redoOn = if (session != null) vm.canStepRedo else vm.canRedo
+            IconButton(onClick = { if (session != null) vm.undoStep() else vm.undo() }, enabled = undoOn) {
+                Icon(Icons.AutoMirrored.Filled.Undo, "Undo", tint = if (undoOn) Palette.Text else Palette.Line)
             }
-            IconButton(onClick = vm::redo, enabled = vm.canRedo && session == null) {
-                Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (vm.canRedo && session == null) Palette.Text else Palette.Line)
+            IconButton(onClick = { if (session != null) vm.redoStep() else vm.redo() }, enabled = redoOn) {
+                Icon(Icons.AutoMirrored.Filled.Redo, "Redo", tint = if (redoOn) Palette.Text else Palette.Line)
             }
             Spacer(Modifier.weight(1f))
             Box(
@@ -164,7 +166,7 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
 
         // ---- photo
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val bmp = if (comparing) vm.original else vm.display
+            val bmp = if (comparing) vm.beforeBitmap else vm.display
             if (bmp != null) {
                 val tick = vm.tick
                 ImageCanvas(
@@ -174,6 +176,7 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
                         vm.touch(TouchEv(when (k) { 0 -> TouchKind.DOWN; 1 -> TouchKind.MOVE; else -> TouchKind.UP }, p.x, p.y))
                     },
                     modifier = Modifier.fillMaxSize(),
+                    onHold = { comparing = it },
                     overlay = { m ->
                         if (comparing || tick < 0) return@ImageCanvas
                         when (val s = session) {
@@ -218,7 +221,7 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
             }
             if (comparing) {
                 Text(
-                    "Original", color = Color.White, fontSize = 12.sp,
+                    if (session != null) "Before this tool" else "Before", color = Color.White, fontSize = 12.sp,
                     modifier = Modifier.align(Alignment.TopCenter).padding(10.dp).clip(RoundedCornerShape(50))
                         .background(Color(0x99000000)).padding(horizontal = 12.dp, vertical = 5.dp)
                 )
@@ -246,6 +249,12 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
         // ---- bottom
         Column(Modifier.fillMaxWidth().background(Palette.Surface)) {
             if (session == null) {
+                Text(
+                    "Tip: press and hold the photo to see the before",
+                    color = Palette.Muted, fontSize = 11.sp,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
                 Row(
                     Modifier.fillMaxWidth().horizontalScroll(toolScroll).padding(horizontal = 6.dp, vertical = 8.dp),
                 ) {
@@ -253,7 +262,9 @@ fun EditorScreen(vm: EditorViewModel, onExit: () -> Unit) {
                 }
             } else {
                 Spacer(Modifier.height(6.dp))
-                ToolPanel(vm, session)
+                androidx.compose.runtime.CompositionLocalProvider(LocalCheckpoint provides vm::checkpoint) {
+                    ToolPanel(vm, session)
+                }
                 Row(Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = vm::cancel) { Icon(Icons.Filled.Close, "Cancel", tint = Palette.Text) }
                     Spacer(Modifier.weight(1f))

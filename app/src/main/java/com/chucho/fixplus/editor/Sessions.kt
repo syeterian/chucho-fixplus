@@ -57,7 +57,13 @@ enum class ToolId(val label: String) {
 enum class TouchKind { DOWN, MOVE, UP }
 data class TouchEv(val kind: TouchKind, val x: Float, val y: Float)
 
-/** One open tool. render() and finish() run on a worker thread, one at a time. */
+/** A finished brush stroke with the settings it was painted with, so it can be replayed after an undo. */
+data class Stroke(val params: Any, val pts: List<TouchEv>)
+
+/**
+ * One open tool. render() and finish() run on a worker thread, one at a time.
+ * snapshot()/restore() give every tool step-by-step undo while it is open.
+ */
 abstract class Session(val base: Img) {
     abstract val tool: ToolId
     open val acceptsTouch: Boolean get() = false
@@ -66,12 +72,65 @@ abstract class Session(val base: Img) {
     val events = ConcurrentLinkedQueue<TouchEv>()
     val minSide get() = min(base.w, base.h).toFloat()
 
+    /** Set by the worker when a gesture finished, so the editor records an undo step. */
+    @Volatile var wantsCheckpoint = false
+
     abstract fun render(): Img
     open fun finish(): Img = render()
 
+    /** Immutable, comparable picture of the tool's settings (null = no undo for this tool). */
+    abstract fun snapshot(): Any?
+    abstract fun restore(state: Any)
+
     protected inline fun drain(block: (TouchEv) -> Unit) {
-        while (true) { val e = events.poll() ?: break; block(e) }
+        while (true) {
+            val e = events.poll() ?: break
+            block(e)
+            if (e.kind == TouchKind.UP) wantsCheckpoint = true
+        }
     }
+}
+
+/** Base for brush tools: strokes are recorded so undo can rebuild the result from scratch. */
+abstract class StrokeSession(base: Img) : Session(base) {
+    @Volatile var strokes: List<Stroke> = emptyList()
+        private set
+    @Volatile private var replay: List<Stroke>? = null
+    private var live = ArrayList<TouchEv>()
+    private var liveParams: Any? = null
+
+    /** The settings a new stroke is painted with (read on the worker). */
+    protected abstract fun strokeParams(): Any
+    /** Clear every painted effect back to the untouched state. */
+    protected abstract fun resetPaint()
+    /** Apply one touch event of a stroke using its recorded settings. */
+    protected abstract fun paint(e: TouchEv, params: Any, prev: TouchEv?)
+
+    protected fun addStroke(s: Stroke) { strokes = strokes + s }
+
+    /** Drain new touches (painting them live) and handle a pending undo/redo rebuild. */
+    protected fun processStrokes() {
+        replay?.let { target ->
+            replay = null
+            events.clear()
+            live = ArrayList(); liveParams = null
+            resetPaint()
+            for (s in target) {
+                var prev: TouchEv? = null
+                for (e in s.pts) { paint(e, s.params, prev); prev = e }
+            }
+            strokes = target
+        }
+        drain { e ->
+            if (e.kind == TouchKind.DOWN || liveParams == null) { live = ArrayList(); liveParams = strokeParams() }
+            val p = liveParams!!
+            paint(e, p, live.lastOrNull())
+            live.add(e)
+            if (e.kind == TouchKind.UP) { addStroke(Stroke(p, live.toList())); live = ArrayList(); liveParams = null }
+        }
+    }
+
+    protected fun requestReplay(target: List<Stroke>) { replay = target }
 }
 
 // ---------------------------------------------------------------- Auto beautify
@@ -101,6 +160,9 @@ class AutoSession(base: Img, private val face: FaceLm?, private val person: Floa
         }
         return Adjust.apply(img, AdjustParams(brightness = 0.08f * a, shadows = 0.15f * a, vibrance = 0.12f * a, warmth = 0.05f * a))
     }
+
+    override fun snapshot(): Any = amount
+    override fun restore(state: Any) { amount = state as Float }
 }
 
 // ---------------------------------------------------------------- Face
@@ -118,6 +180,12 @@ class FaceSession(base: Img, val face: FaceLm?) : Session(base) {
         field.clear()
         FaceShape.build(field, f, v)
         return field.render(base)
+    }
+
+    override fun snapshot(): Any = values.toMap()
+    override fun restore(state: Any) {
+        @Suppress("UNCHECKED_CAST") val m = state as Map<FaceKnob, Float>
+        values.clear(); values.putAll(m)
     }
 }
 
@@ -139,46 +207,54 @@ class BodySession(base: Img, val pose: PoseLm?) : Session(base) {
         val legs = v[BodyKnob.LEGS] ?: 0f
         return if (band != null && legs != 0f) stretchBand(warped, band.first, band.second, 1f + legs * 0.16f) else warped
     }
+
+    override fun snapshot(): Any = values.toMap()
+    override fun restore(state: Any) {
+        @Suppress("UNCHECKED_CAST") val m = state as Map<BodyKnob, Float>
+        values.clear(); values.putAll(m)
+    }
 }
 
 // ---------------------------------------------------------------- Reshape (liquify)
 
 enum class ReshapeMode(val label: String) { PUSH("Push"), ENLARGE("Enlarge"), SHRINK("Shrink"), RESTORE("Restore") }
 
-class ReshapeSession(base: Img) : Session(base) {
+class ReshapeSession(base: Img) : StrokeSession(base) {
     override val tool = ToolId.RESHAPE
     override val acceptsTouch get() = true
     var mode by mutableStateOf(ReshapeMode.PUSH)
     var size by mutableFloatStateOf(0.35f)
     var strength by mutableFloatStateOf(0.6f)
     private val field = WarpField(base.w, base.h)
-    private var last: Pt? = null
-    @Volatile private var resetRequested = false
     override val cursorRadius get() = minSide * (0.03f + size * 0.22f)
 
-    fun reset() { resetRequested = true }
+    private data class P(val mode: ReshapeMode, val r: Float, val strength: Float)
+
+    fun reset() { requestReplay(emptyList()); wantsCheckpoint = true }
+
+    override fun strokeParams(): Any = P(mode, cursorRadius, strength)
+    override fun resetPaint() = field.clear()
+    override fun paint(e: TouchEv, params: Any, prev: TouchEv?) {
+        val p = params as P
+        val b = Pt(e.x, e.y)
+        val a = if (prev == null || e.kind == TouchKind.DOWN) b else Pt(prev.x, prev.y)
+        if (e.kind == TouchKind.UP) return
+        when (p.mode) {
+            ReshapeMode.PUSH -> if (a != b) field.push(a, b, p.r, 0.35f + p.strength * 0.6f)
+            ReshapeMode.ENLARGE -> field.scaleAt(b.x, b.y, p.r, 0.015f + p.strength * 0.05f)
+            ReshapeMode.SHRINK -> field.scaleAt(b.x, b.y, p.r, -(0.015f + p.strength * 0.05f))
+            ReshapeMode.RESTORE -> field.restore(b.x, b.y, p.r, 0.15f + p.strength * 0.4f)
+        }
+    }
 
     override fun render(): Img {
-        if (resetRequested) { field.clear(); resetRequested = false }
-        val r = cursorRadius
-        drain { e ->
-            val p = Pt(e.x, e.y)
-            when (e.kind) {
-                TouchKind.DOWN -> { last = p; dab(p, p, r) }
-                TouchKind.MOVE -> { val a = last ?: p; if (a.dist(p) >= 1f) { dab(a, p, r); last = p } }
-                TouchKind.UP -> last = null
-            }
-        }
+        processStrokes()
         return field.render(base)
     }
 
-    private fun dab(a: Pt, b: Pt, r: Float) {
-        when (mode) {
-            ReshapeMode.PUSH -> if (a != b) field.push(a, b, r, 0.35f + strength * 0.6f)
-            ReshapeMode.ENLARGE -> field.scaleAt(b.x, b.y, r, 0.015f + strength * 0.05f)
-            ReshapeMode.SHRINK -> field.scaleAt(b.x, b.y, r, -(0.015f + strength * 0.05f))
-            ReshapeMode.RESTORE -> field.restore(b.x, b.y, r, 0.15f + strength * 0.4f)
-        }
+    override fun snapshot(): Any = strokes
+    override fun restore(state: Any) {
+        @Suppress("UNCHECKED_CAST") requestReplay(state as List<Stroke>)
     }
 }
 
@@ -212,13 +288,19 @@ class StretchSession(base: Img) : Session(base) {
         if (amount == 0f) return base
         return stretchBand(base, top.toInt(), bottom.toInt(), factor)
     }
+
+    override fun snapshot(): Any = Triple(top, bottom, amount)
+    override fun restore(state: Any) {
+        val (t, b, a) = state as Triple<*, *, *>
+        events.clear(); top = t as Float; bottom = b as Float; amount = a as Float
+    }
 }
 
 // ---------------------------------------------------------------- Retouch
 
 enum class RetouchMode(val label: String) { SMOOTH("Smooth"), HEAL("Blemish"), TEETH("Teeth"), EYEBAGS("Eye bags"), TONE("Skin tone") }
 
-class RetouchSession(base: Img, private val face: FaceLm?, private val person: FloatArray?) : Session(base) {
+class RetouchSession(base: Img, private val face: FaceLm?, private val person: FloatArray?) : StrokeSession(base) {
     override val tool = ToolId.RETOUCH
     var mode by mutableStateOf(RetouchMode.SMOOTH)
     var smoothAmount by mutableFloatStateOf(0.5f)
@@ -237,36 +319,57 @@ class RetouchSession(base: Img, private val face: FaceLm?, private val person: F
     private var teethMask: FloatArray? = null
     private var bagsMask: FloatArray? = null
     private val heals = ArrayList<Triple<Float, Float, Float>>()
-    private var last: Pt? = null
     @Volatile private var autoTeeth = false
+
+    private data class P(val mode: RetouchMode, val r: Float, val erase: Boolean)
+    private object AutoTeeth
 
     val hasFace get() = face != null
     fun requestAutoTeeth() { autoTeeth = true }
 
+    override fun strokeParams(): Any = P(mode, cursorRadius, erase)
+
+    override fun resetPaint() {
+        smoothBrush = null; teethMask = null; bagsMask = null; heals.clear()
+    }
+
+    private fun fillAutoTeeth() {
+        face?.let { f ->
+            if (f.upperLipBottom.size >= 3) {
+                val m = teethMask ?: FloatArray(n).also { teethMask = it }
+                Masks.fillPolygon(m, base.w, base.h, f.mouthInner, 2)
+            }
+        }
+    }
+
+    override fun paint(e: TouchEv, params: Any, prev: TouchEv?) {
+        if (params === AutoTeeth) { fillAutoTeeth(); return }
+        val p = params as P
+        if (p.mode == RetouchMode.HEAL) {
+            if (e.kind == TouchKind.DOWN) heals.add(Triple(e.x, e.y, p.r))
+            return
+        }
+        val target = when (p.mode) {
+            RetouchMode.SMOOTH -> smoothBrush ?: FloatArray(n).also { smoothBrush = it }
+            RetouchMode.TEETH -> teethMask ?: FloatArray(n).also { teethMask = it }
+            RetouchMode.EYEBAGS -> bagsMask ?: FloatArray(n).also { bagsMask = it }
+            else -> return
+        }
+        when (e.kind) {
+            TouchKind.DOWN -> Masks.dab(target, base.w, base.h, e.x, e.y, p.r, 0.2f, p.erase)
+            TouchKind.MOVE -> Masks.stroke(target, base.w, base.h, if (prev != null) Pt(prev.x, prev.y) else Pt(e.x, e.y), Pt(e.x, e.y), p.r, 0.2f, p.erase)
+            TouchKind.UP -> {}
+        }
+    }
+
     override fun render(): Img {
         if (autoTeeth) {
             autoTeeth = false
-            face?.let { f -> if (f.upperLipBottom.size >= 3) Masks.fillPolygon(mask { teethMask }.also { teethMask = it }, base.w, base.h, f.mouthInner, 2) }
+            fillAutoTeeth()
+            addStroke(Stroke(AutoTeeth, listOf(TouchEv(TouchKind.DOWN, 0f, 0f))))
+            wantsCheckpoint = true
         }
-        val r = cursorRadius
-        drain { e ->
-            val p = Pt(e.x, e.y)
-            if (mode == RetouchMode.HEAL) {
-                if (e.kind == TouchKind.DOWN) heals.add(Triple(p.x, p.y, r))
-                return@drain
-            }
-            val target = when (mode) {
-                RetouchMode.SMOOTH -> mask { smoothBrush }.also { smoothBrush = it }
-                RetouchMode.TEETH -> mask { teethMask }.also { teethMask = it }
-                RetouchMode.EYEBAGS -> mask { bagsMask }.also { bagsMask = it }
-                else -> null
-            } ?: return@drain
-            when (e.kind) {
-                TouchKind.DOWN -> { Masks.dab(target, base.w, base.h, p.x, p.y, r, 0.2f, erase); last = p }
-                TouchKind.MOVE -> { Masks.stroke(target, base.w, base.h, last ?: p, p, r, 0.2f, erase); last = p }
-                TouchKind.UP -> last = null
-            }
-        }
+        processStrokes()
 
         var img = base
         val sb = smoothBrush
@@ -285,7 +388,13 @@ class RetouchSession(base: Img, private val face: FaceLm?, private val person: F
         return img
     }
 
-    private inline fun mask(get: () -> FloatArray?): FloatArray = get() ?: FloatArray(n)
+    private data class Snap(val strokes: List<Stroke>, val smooth: Float, val tone: Float)
+    override fun snapshot(): Any = Snap(strokes, smoothAmount, tone)
+    override fun restore(state: Any) {
+        val s = state as Snap
+        smoothAmount = s.smooth; tone = s.tone
+        requestReplay(s.strokes)
+    }
 }
 
 // ---------------------------------------------------------------- Makeup
@@ -352,7 +461,7 @@ class MakeupSession(base: Img, val face: FaceLm?) : Session(base) {
                 val k = m[i] * a
                 val c = img.px[i]
                 out.px[i] = if (k <= 0.002f) c else when (part) {
-                    MakeupPart.LIPS -> Retouch.recolorPixel(c, color, k * 0.85f)
+                    MakeupPart.LIPS -> Retouch.recolorPixel(c, color, k * 0.75f)
                     MakeupPart.BLUSH -> mix(c, color, k * 0.32f)
                     MakeupPart.SHADOW -> mix(c, rgb(red(c) * red(color) / 255f, green(c) * green(color) / 255f, blue(c) * blue(color) / 255f), k * 0.7f)
                     MakeupPart.BROWS -> mix(c, rgb(red(color) * 0.5f + red(c) * 0.3f, green(color) * 0.5f + green(c) * 0.3f, blue(color) * 0.5f + blue(c) * 0.3f), k * 0.6f)
@@ -362,11 +471,18 @@ class MakeupSession(base: Img, val face: FaceLm?) : Session(base) {
         }
         return img
     }
+
+    override fun snapshot(): Any = colors.toMap() to amounts.toMap()
+    override fun restore(state: Any) {
+        @Suppress("UNCHECKED_CAST")
+        val pair = state as Pair<Map<MakeupPart, Int>, Map<MakeupPart, Float>>
+        colors.clear(); colors.putAll(pair.first); amounts.clear(); amounts.putAll(pair.second)
+    }
 }
 
 // ---------------------------------------------------------------- Recolor brush (hair, eyes, clothes)
 
-class RecolorSession(base: Img) : Session(base) {
+class RecolorSession(base: Img) : StrokeSession(base) {
     override val tool = ToolId.RECOLOR
     override val acceptsTouch get() = true
     var color by mutableStateOf(0xFF8E3B2E.toInt())
@@ -375,19 +491,31 @@ class RecolorSession(base: Img) : Session(base) {
     var erase by mutableStateOf(false)
     override val cursorRadius get() = minSide * (0.01f + size * 0.12f)
     private val mask = FloatArray(base.w * base.h)
-    private var last: Pt? = null
+
+    private data class P(val r: Float, val erase: Boolean)
+
+    override fun strokeParams(): Any = P(cursorRadius, erase)
+    override fun resetPaint() = mask.fill(0f)
+    override fun paint(e: TouchEv, params: Any, prev: TouchEv?) {
+        val p = params as P
+        when (e.kind) {
+            TouchKind.DOWN -> Masks.dab(mask, base.w, base.h, e.x, e.y, p.r, 0.3f, p.erase)
+            TouchKind.MOVE -> Masks.stroke(mask, base.w, base.h, if (prev != null) Pt(prev.x, prev.y) else Pt(e.x, e.y), Pt(e.x, e.y), p.r, 0.3f, p.erase)
+            TouchKind.UP -> {}
+        }
+    }
 
     override fun render(): Img {
-        val r = cursorRadius
-        drain { e ->
-            val p = Pt(e.x, e.y)
-            when (e.kind) {
-                TouchKind.DOWN -> { Masks.dab(mask, base.w, base.h, p.x, p.y, r, 0.3f, erase); last = p }
-                TouchKind.MOVE -> { Masks.stroke(mask, base.w, base.h, last ?: p, p, r, 0.3f, erase); last = p }
-                TouchKind.UP -> last = null
-            }
-        }
+        processStrokes()
         return Retouch.recolor(base, mask, color, amount)
+    }
+
+    private data class Snap(val strokes: List<Stroke>, val color: Int, val amount: Float)
+    override fun snapshot(): Any = Snap(strokes, color, amount)
+    override fun restore(state: Any) {
+        val s = state as Snap
+        color = s.color; amount = s.amount
+        requestReplay(s.strokes)
     }
 }
 
@@ -404,6 +532,12 @@ class BackgroundSession(base: Img, val person: FloatArray?) : Session(base) {
         val p = person ?: return base
         return Background.apply(base, p, mode, amount, color) { blurred }
     }
+
+    override fun snapshot(): Any = Triple(mode, amount, color)
+    override fun restore(state: Any) {
+        val (m, a, c) = state as Triple<*, *, *>
+        mode = m as BgMode; amount = a as Float; color = c as Int
+    }
 }
 
 // ---------------------------------------------------------------- Effects
@@ -414,6 +548,12 @@ class EffectsSession(base: Img) : Session(base) {
     var amount by mutableFloatStateOf(0.5f)
     var color by mutableStateOf(0)
     override fun render(): Img = Effects.apply(base, effect, amount, color)
+
+    override fun snapshot(): Any = Triple(effect, amount, color)
+    override fun restore(state: Any) {
+        val (e, a, c) = state as Triple<*, *, *>
+        effect = e as Effect; amount = a as Float; color = c as Int
+    }
 }
 
 // ---------------------------------------------------------------- Filters
@@ -424,6 +564,12 @@ class FilterSession(base: Img) : Session(base) {
     var amount by mutableFloatStateOf(1f)
     val small: Img by lazy { com.chucho.fixplus.core.fitWithin(base, 160) }
     override fun render(): Img = Adjust.apply(base, Filters.all[index].params.scaled(amount))
+
+    override fun snapshot(): Any = index to amount
+    override fun restore(state: Any) {
+        val (i, a) = state as Pair<*, *>
+        index = i as Int; amount = a as Float
+    }
 }
 
 // ---------------------------------------------------------------- Adjust
@@ -452,6 +598,9 @@ class AdjustSession(base: Img) : Session(base) {
     var params by mutableStateOf(AdjustParams())
     var selected by mutableStateOf(AdjustKnob.BRIGHTNESS)
     override fun render(): Img = Adjust.apply(base, params)
+
+    override fun snapshot(): Any = params
+    override fun restore(state: Any) { params = state as AdjustParams }
 }
 
 // ---------------------------------------------------------------- Text
@@ -492,6 +641,14 @@ class TextSession(base: Img) : Session(base) {
         lines.forEachIndexed { i, line -> canvas.drawText(line, cx, startY + i * lh, paint) }
         return ImageIO.toImg(bmp)
     }
+
+    private data class Snap(val text: String, val color: Int, val size: Float, val bold: Boolean, val shadow: Boolean, val cx: Float, val cy: Float)
+    override fun snapshot(): Any = Snap(text, color, size, bold, shadow, cx, cy)
+    override fun restore(state: Any) {
+        val s = state as Snap
+        events.clear()
+        text = s.text; color = s.color; size = s.size; bold = s.bold; shadow = s.shadow; cx = s.cx; cy = s.cy
+    }
 }
 
 // ---------------------------------------------------------------- Crop & rotate
@@ -508,6 +665,7 @@ class CropSession(base: Img) : Session(base) {
     var cy by mutableFloatStateOf(0.5f)
     @Volatile private var pendingRotate = 0
     @Volatile private var pendingFlip = false
+    @Volatile private var pendingImg: Img? = null
     private var grab: Pt? = null
 
     fun rotate() { pendingRotate++ }
@@ -526,8 +684,11 @@ class CropSession(base: Img) : Session(base) {
     }
 
     override fun render(): Img {
-        while (pendingRotate > 0) { img = rotate90(img); pendingRotate--; cx = 0.5f; cy = 0.5f }
-        if (pendingFlip) { img = flipH(img); pendingFlip = false }
+        pendingImg?.let { img = it; pendingImg = null }
+        var changed = false
+        while (pendingRotate > 0) { img = rotate90(img); pendingRotate--; cx = 0.5f; cy = 0.5f; changed = true }
+        if (pendingFlip) { img = flipH(img); pendingFlip = false; changed = true }
+        if (changed) wantsCheckpoint = true
         drain { e ->
             val i = img
             when (e.kind) {
@@ -544,5 +705,13 @@ class CropSession(base: Img) : Session(base) {
         val r = rect()
         val full = r[2] >= img.w - 1 && r[3] >= img.h - 1
         return if (full) img else crop(img, r[0].toInt(), r[1].toInt(), r[2].toInt(), r[3].toInt())
+    }
+
+    private data class Snap(val img: Img, val aspect: Float, val zoom: Float, val cx: Float, val cy: Float)
+    override fun snapshot(): Any = Snap(img, aspect, zoom, cx, cy)
+    override fun restore(state: Any) {
+        val s = state as Snap
+        events.clear()
+        pendingImg = s.img; aspect = s.aspect; zoom = s.zoom; cx = s.cx; cy = s.cy
     }
 }

@@ -120,6 +120,33 @@ class ToolsOnDeviceTest {
     }
 
     @Test
+    fun undoInsideToolsRestoresState() {
+        val base = photo()
+        // brush tool: paint, snapshot, undo back to nothing
+        val r = ReshapeSession(base)
+        val empty = r.snapshot()
+        strokes(r)
+        val painted = r.render()
+        assertTrue(!painted.px.contentEquals(base.px))
+        assertTrue(r.snapshot() != empty)
+        r.restore(empty!!)
+        assertTrue(r.render().px.contentEquals(base.px))
+        // param tool: slider change then restore
+        val f = FaceSession(base, face)
+        val s0 = f.snapshot()
+        f.values[FaceKnob.SLIM] = 0.8f
+        assertTrue(f.snapshot() != s0)
+        f.restore(s0)
+        assertTrue(f.render().px.contentEquals(base.px))
+        // retouch heal + auto teeth undo
+        val t = RetouchSession(base, face, null).apply { mode = RetouchMode.HEAL; smoothAmount = 0f }
+        val t0 = t.snapshot()
+        strokes(t); t.requestAutoTeeth(); t.render()
+        t.restore(t0)
+        assertTrue(t.render().px.contentEquals(base.px))
+    }
+
+    @Test
     fun mlKitRunsWithoutCrashing() {
         runBlocking {
             val bmp: Bitmap = ImageIO.toBitmap(photo(640, 800))
