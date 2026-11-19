@@ -68,8 +68,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
             for (r in renders) {
                 val s = session ?: continue
                 try {
+                    val t0 = System.nanoTime()
                     val out = lock.withLock { if (session === s) s.render() else null } ?: continue
+                    val t1 = System.nanoTime()
                     val bmp = ImageIO.toBitmap(out)
+                    android.util.Log.d("ChuchoPerf", "${s.tool} render=${(t1 - t0) / 1_000_000}ms bitmap=${(System.nanoTime() - t1) / 1_000_000}ms ${out.w}x${out.h}")
                     withContext(Dispatchers.Main) {
                         if (session === s) { display = bmp; tick++ }
                     }

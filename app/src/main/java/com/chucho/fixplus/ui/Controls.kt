@@ -40,11 +40,12 @@ fun ValueSlider(label: String, value: Float, bipolar: Boolean, onChange: (Float)
             Text(label, color = Palette.Muted, fontSize = 13.sp)
             Spacer(Modifier.weight(1f))
             val shown = (value * 100).roundToInt()
-            Text(if (bipolar && shown > 0) "+$shown" else "$shown", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            Text(if (bipolar && shown > 0) "+$shown" else "$shown", color = Palette.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable { onChange(0f) }.padding(horizontal = 6.dp, vertical = 2.dp))
         }
         Slider(
             value = value,
-            onValueChange = onChange,
+            onValueChange = { v -> onChange(if (bipolar && kotlin.math.abs(v) < 0.05f) 0f else v) },
             valueRange = if (bipolar) -1f..1f else 0f..1f,
             colors = SliderDefaults.colors(
                 thumbColor = Color.White,

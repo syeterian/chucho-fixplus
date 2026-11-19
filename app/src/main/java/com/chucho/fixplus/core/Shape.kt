@@ -167,7 +167,7 @@ object BodyShape {
         k(BodyKnob.WAIST).takeIf { it != 0f }?.let { s ->
             val wy = sMid.y + torsoH * 0.68f
             val wx = lerpPt(sMid, hMid, 0.68f).x
-            field.squeezeX(wx, wy, bodyW * 0.95f, torsoH * 0.38f, s * 0.24f)
+            field.squeezeX(wx, wy, bodyW * 1.0f, torsoH * 0.46f, s * 0.42f)
         }
         k(BodyKnob.HIPS).takeIf { it != 0f }?.let { s ->
             field.squeezeX(hMid.x, hMid.y + torsoH * 0.08f, hipW * 1.5f, torsoH * 0.4f, -s * 0.2f)
