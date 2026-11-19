@@ -162,7 +162,7 @@ object BodyShape {
             field.squeezeX(wx, wy, bodyW * 1.0f, torsoH * 0.46f, s * 0.42f)
         }
         k(BodyKnob.HIPS).takeIf { it != 0f }?.let { s ->
-            field.squeezeX(hMid.x, hMid.y + torsoH * 0.08f, hipW * 1.5f, torsoH * 0.4f, -s * 0.2f)
+            field.squeezeX(hMid.x, hMid.y + torsoH * 0.1f, hipW * 1.6f, torsoH * 0.48f, -s * 0.34f)
         }
         k(BodyKnob.BUST).takeIf { it != 0f }?.let { s ->
             val by = sMid.y + torsoH * 0.3f
@@ -172,8 +172,8 @@ object BodyShape {
             field.scaleAt(sMid.x + off, by, r, s * 0.22f)
         }
         k(BodyKnob.SHOULDERS).takeIf { it != 0f }?.let { s ->
-            field.translate(ls.x, ls.y, shoulderW * 0.35f, (sMid.x - ls.x) * 0.12f * s, 0f)
-            field.translate(rs.x, rs.y, shoulderW * 0.35f, (sMid.x - rs.x) * 0.12f * s, 0f)
+            field.translate(ls.x, ls.y, shoulderW * 0.42f, (sMid.x - ls.x) * 0.2f * s, 0f)
+            field.translate(rs.x, rs.y, shoulderW * 0.42f, (sMid.x - rs.x) * 0.2f * s, 0f)
         }
         k(BodyKnob.ARMS).takeIf { it != 0f }?.let { s ->
             val r = shoulderW * 0.2f
@@ -181,9 +181,9 @@ object BodyShape {
             p.rElbow?.let { e -> field.squeezeSegment(rs, e, r, s * 0.3f); p.rWrist?.let { field.squeezeSegment(e, it, r * 0.8f, s * 0.25f) } }
         }
         k(BodyKnob.LEGS_SLIM).takeIf { it != 0f }?.let { s ->
-            val r = hipW * 0.55f
-            p.lKnee?.let { field.squeezeSegment(lh, it, r, s * 0.25f) }
-            p.rKnee?.let { field.squeezeSegment(rh, it, r, s * 0.25f) }
+            val r = hipW * 0.62f
+            p.lKnee?.let { field.squeezeSegment(lh, it, r, s * 0.4f) }
+            p.rKnee?.let { field.squeezeSegment(rh, it, r, s * 0.4f) }
         }
         val legs = k(BodyKnob.LEGS)
         if (legs != 0f) {
