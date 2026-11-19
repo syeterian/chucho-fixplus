@@ -26,27 +26,29 @@ object Effects {
     /** Screen-blend a blurred copy of the brighter parts. */
     private fun glow(img: Img, amount: Float, threshold: Float, soft: Boolean): Img {
         val w = img.w; val h = img.h
-        val p = planes(img)
+        val n = w * h
         val r = max(4, min(w, h) / (if (soft) 25 else 40))
-        val hi = Array(3) { ch ->
-            FloatArray(w * h) { i ->
-                val l = 0.299f * p[0][i] + 0.587f * p[1][i] + 0.114f * p[2][i]
-                p[ch][i] * smoothstep(threshold - 0.35f, threshold + 0.25f, l)
-            }
-        }
-        val bl = Array(3) { softBlur(hi[it], w, h, r) }
-        val out = Img(w, h)
+        val weight = FloatArray(n)
+        Par.rows(n) { a, z -> for (i in a until z) weight[i] = smoothstep(threshold - 0.35f, threshold + 0.25f, lum(img.px[i]) / 255f) }
+        val out = img.copy()
+        val buf = FloatArray(n)
+        val tmp = FloatArray(n)
         val k = amount * (if (soft) 1.1f else 0.9f)
-        for (i in 0 until w * h) {
-            var rr = p[0][i]; var gg = p[1][i]; var bb = p[2][i]
-            if (soft) {
-                // soften overall too
-                rr = rr * 0.85f + bl[0][i] * 0.15f; gg = gg * 0.85f + bl[1][i] * 0.15f; bb = bb * 0.85f + bl[2][i] * 0.15f
+        val t = min(1f, amount * 1.5f)
+        for (ch in 0..2) {
+            channel(img, ch, buf)
+            Par.rows(n) { a, z -> for (i in a until z) buf[i] *= weight[i] }
+            softBlurInPlace(buf, tmp, w, h, r)
+            val shift = 16 - ch * 8
+            Par.rows(n) { a, z ->
+                for (i in a until z) {
+                    val v0 = ((img.px[i] shr shift) and 255) / 255f
+                    var v = if (soft) v0 * 0.85f + buf[i] * 0.15f else v0
+                    v = 1 - (1 - v) * (1 - buf[i] * k)
+                    buf[i] = v0 + (v - v0) * t
+                }
             }
-            rr = 1 - (1 - rr) * (1 - bl[0][i] * k)
-            gg = 1 - (1 - gg) * (1 - bl[1][i] * k)
-            bb = 1 - (1 - bb) * (1 - bl[2][i] * k)
-            out.px[i] = mix(img.px[i], rgb(rr * 255, gg * 255, bb * 255), min(1f, amount * 1.5f))
+            writeChannel(out, ch, buf)
         }
         return out
     }

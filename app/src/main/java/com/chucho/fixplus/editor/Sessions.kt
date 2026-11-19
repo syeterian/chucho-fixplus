@@ -315,6 +315,7 @@ class RetouchSession(base: Img, private val face: FaceLm?, private val person: F
     private val skin by lazy { Retouch.skinMask(base, person, face?.featureMask(base.w, base.h)) }
     private val teethFx by lazy { Retouch.teethEffect(base) }
     private val bagsFx by lazy { Retouch.lighten(smoothed, 0.1f) }
+    private val combined by lazy { FloatArray(n) }
     private var smoothBrush: FloatArray? = null
     private var teethMask: FloatArray? = null
     private var bagsMask: FloatArray? = null
@@ -375,7 +376,9 @@ class RetouchSession(base: Img, private val face: FaceLm?, private val person: F
         val sb = smoothBrush
         if (smoothAmount > 0f || sb != null) {
             val sk = skin
-            val m = FloatArray(n) { i -> max(sk[i] * smoothAmount, sb?.get(i) ?: 0f) }
+            val m = combined
+            val amt = smoothAmount
+            for (i in 0 until n) m[i] = max(sk[i] * amt, sb?.get(i) ?: 0f)
             img = blendMask(img, smoothed, m, 1f)
         }
         teethMask?.let { img = blendMask(img, teethFx, it, 0.85f) }

@@ -83,6 +83,39 @@ class EngineTest {
         Retouch.recolor(img, skin, 0xFF8E3B2E.toInt(), 0.7f)
     }
 
+    @Test fun fastSmoothingMatchesReference() {
+        val w = 1200; val h = 1240
+        val img = Img(w, h).also { im ->
+            for (y in 0 until h) for (x in 0 until w) {
+                val n = (hashNoise(x, y) * 18).toInt()
+                im.px[y * w + x] = rgbI(200 + n - y / 40, 150 + n, 120 + n + x / 60)
+            }
+        }
+        val fast = Retouch.smoothSurface(img)
+        val ref = Retouch.smoothSurfaceReference(img)
+        var diff = 0L
+        for (i in img.px.indices) diff += kotlin.math.abs(red(fast.px[i]) - red(ref.px[i])) + kotlin.math.abs(green(fast.px[i]) - green(ref.px[i]))
+        val mean = diff.toDouble() / (img.px.size * 2)
+        assertTrue("mean diff $mean", mean < 4.0)
+        // and it really smooths: less noise than the input
+        var inVar = 0.0; var outVar = 0.0
+        for (y in 1 until h) for (x in 0 until w) {
+            inVar += kotlin.math.abs(green(img.px[y * w + x]) - green(img.px[(y - 1) * w + x]))
+            outVar += kotlin.math.abs(green(fast.px[y * w + x]) - green(fast.px[(y - 1) * w + x]))
+        }
+        assertTrue(outVar < inVar * 0.8)
+    }
+
+    @Test fun channelRoundTrip() {
+        val img = gradient()
+        val buf = FloatArray(img.w * img.h)
+        val out = img.copy()
+        for (ch in 0..2) { channel(img, ch, buf); writeChannel(out, ch, buf) }
+        assertTrue(img.px.contentEquals(out.px))
+        val b = blurImg(img, 4)
+        assertEquals(img.w, b.w)
+    }
+
     @Test fun faceAndBodyShapesWarp() {
         val img = gradient(400, 600)
         val face = syntheticFace()

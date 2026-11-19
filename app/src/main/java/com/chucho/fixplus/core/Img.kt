@@ -129,8 +129,14 @@ fun fitWithin(img: Img, maxSide: Int): Img {
 /** Separable box blur on a single float plane, radius r, edges clamped. O(n) regardless of radius. */
 fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
     if (r <= 0) return src.copyOf()
-    val tmp = FloatArray(w * h)
     val out = FloatArray(w * h)
+    boxBlurInto(src, out, FloatArray(w * h), w, h, r)
+    return out
+}
+
+/** Box blur from src into out using tmp as scratch (src and out may be the same array). */
+fun boxBlurInto(src: FloatArray, out: FloatArray, tmp: FloatArray, w: Int, h: Int, r: Int) {
+    if (r <= 0) { if (out !== src) System.arraycopy(src, 0, out, 0, src.size); return }
     val norm = 1f / (2 * r + 1)
     Par.rows(h) { ya, yb -> for (y in ya until yb) {
         val row = y * w
@@ -153,14 +159,34 @@ fun boxBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
             acc += tmp[add * w + x] - tmp[sub * w + x]
         }
     } }
-    return out
+}
+
+/** Three box passes ≈ Gaussian, in place (tmp is scratch of the same size). */
+fun softBlurInPlace(buf: FloatArray, tmp: FloatArray, w: Int, h: Int, r: Int) {
+    if (r <= 0) return
+    val r1 = max(1, r / 2)
+    repeat(3) { boxBlurInto(buf, buf, tmp, w, h, r1) }
 }
 
 /** Three box passes ≈ Gaussian. */
 fun softBlur(src: FloatArray, w: Int, h: Int, r: Int): FloatArray {
-    if (r <= 0) return src.copyOf()
-    val r1 = max(1, r / 2)
-    return boxBlur(boxBlur(boxBlur(src, w, h, r1), w, h, r1), w, h, r1)
+    val out = src.copyOf()
+    softBlurInPlace(out, FloatArray(src.size), w, h, r)
+    return out
+}
+
+/** One colour channel (0 = red, 1 = green, 2 = blue) as 0..1 floats. */
+fun channel(img: Img, ch: Int, out: FloatArray) {
+    val shift = 16 - ch * 8
+    val inv = 1f / 255f
+    Par.rows(out.size) { a, z -> for (i in a until z) out[i] = ((img.px[i] shr shift) and 255) * inv }
+}
+
+/** Write a 0..1 channel back into an image in place. */
+fun writeChannel(img: Img, ch: Int, v: FloatArray) {
+    val shift = 16 - ch * 8
+    val keep = (255 shl shift).inv()
+    Par.rows(v.size) { a, z -> for (i in a until z) img.px[i] = (img.px[i] and keep) or (c255(v[i] * 255f) shl shift) }
 }
 
 /** Split into 0..1 float planes. */
@@ -181,9 +207,17 @@ fun fromPlanes(w: Int, h: Int, p: Array<FloatArray>): Img {
     return out
 }
 
+/** Blurred copy, one channel at a time so only three float buffers are alive at once. */
 fun blurImg(img: Img, r: Int): Img {
-    val p = planes(img)
-    return fromPlanes(img.w, img.h, Array(3) { softBlur(p[it], img.w, img.h, r) })
+    val out = img.copy()
+    val buf = FloatArray(img.w * img.h)
+    val tmp = FloatArray(img.w * img.h)
+    for (ch in 0..2) {
+        channel(img, ch, buf)
+        softBlurInPlace(buf, tmp, img.w, img.h, r)
+        writeChannel(out, ch, buf)
+    }
+    return out
 }
 
 /** out = mix(base, effect, mask[i] * amount). Mask may be null (= 1 everywhere). */

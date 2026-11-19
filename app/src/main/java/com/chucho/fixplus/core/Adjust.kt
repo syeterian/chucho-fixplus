@@ -37,28 +37,31 @@ object Adjust {
         if (p.isIdentity) return img
         val w = img.w; val h = img.h
         val n = w * h
-        var pl = planes(img)
-
+        var src = img
         if (p.sharpen > 0f || p.clarity > 0f) {
-            val sharp = Array(3) { pl[it].copyOf() }
-            if (p.sharpen > 0f) {
-                for (ch in 0..2) {
-                    val b = boxBlur(pl[ch], w, h, 1)
-                    for (i in 0 until n) sharp[ch][i] += (pl[ch][i] - b[i]) * p.sharpen * 1.6f
+            val sharp = img.copy()
+            val c = FloatArray(n); val acc = FloatArray(n); val b = FloatArray(n); val tmp = FloatArray(n)
+            val cr = max(4, min(w, h) / 60)
+            for (ch in 0..2) {
+                channel(img, ch, c)
+                System.arraycopy(c, 0, acc, 0, n)
+                if (p.sharpen > 0f) {
+                    boxBlurInto(c, b, tmp, w, h, 1)
+                    for (i in 0 until n) acc[i] += (c[i] - b[i]) * p.sharpen * 1.6f
                 }
-            }
-            if (p.clarity > 0f) {
-                val r = max(4, min(w, h) / 60)
-                for (ch in 0..2) {
-                    val b = softBlur(pl[ch], w, h, r)
+                if (p.clarity > 0f) {
+                    System.arraycopy(c, 0, b, 0, n)
+                    softBlurInPlace(b, tmp, w, h, cr)
                     for (i in 0 until n) {
-                        val mid = 1f - kotlin.math.abs(pl[ch][i] - 0.5f) * 2f
-                        sharp[ch][i] += (pl[ch][i] - b[i]) * p.clarity * 0.9f * (0.4f + 0.6f * mid)
+                        val mid = 1f - kotlin.math.abs(c[i] - 0.5f) * 2f
+                        acc[i] += (c[i] - b[i]) * p.clarity * 0.9f * (0.4f + 0.6f * mid)
                     }
                 }
+                writeChannel(sharp, ch, acc)
             }
-            pl = sharp
+            src = sharp
         }
+        val sp = src.px
 
         val sR = red(p.shadowTint) / 255f - 0.5f; val sG = green(p.shadowTint) / 255f - 0.5f; val sB = blue(p.shadowTint) / 255f - 0.5f
         val hR = red(p.highlightTint) / 255f - 0.5f; val hG = green(p.highlightTint) / 255f - 0.5f; val hB = blue(p.highlightTint) / 255f - 0.5f
@@ -68,7 +71,8 @@ object Adjust {
         val out = Img(w, h)
         Par.rows(h) { ya, yb -> for (y in ya until yb) for (x in 0 until w) {
             val i = y * w + x
-            var r = pl[0][i]; var g = pl[1][i]; var b = pl[2][i]
+            val px0 = sp[i]
+            var r = red(px0) / 255f; var g = green(px0) / 255f; var b = blue(px0) / 255f
 
             if (p.brightness != 0f) {
                 val k = p.brightness * 0.35f

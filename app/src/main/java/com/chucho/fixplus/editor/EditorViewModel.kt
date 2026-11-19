@@ -59,8 +59,8 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
 
     private val steps = ArrayDeque<Any>()
     private val redoSteps = ArrayDeque<Any>()
-    private val undo = ArrayDeque<Img>()
-    private val redo = ArrayDeque<Img>()
+    private val undo = ArrayDeque<Bitmap>()
+    private val redo = ArrayDeque<Bitmap>()
     private val lock = Mutex()
     private val renders = Channel<Unit>(Channel.CONFLATED)
 
@@ -90,7 +90,11 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
                             if (gestureDone) checkpoint()
                         }
                     }
+                } catch (oom: OutOfMemoryError) {
+                    System.gc()
+                    withContext(Dispatchers.Main) { message = "Not enough memory for that — tap ✓ or ✕ on this tool, then try again." }
                 } catch (t: Throwable) {
+                    android.util.Log.e("Chucho", "render failed", t)
                     withContext(Dispatchers.Main) { message = "Something went wrong: ${t.message ?: t.javaClass.simpleName}" }
                 }
             }
@@ -262,19 +266,19 @@ class EditorViewModel(app: Application) : AndroidViewModel(app) {
     fun undo() {
         if (session != null || undo.isEmpty()) return
         current?.let { push(redo, it) }
-        setCurrent(undo.removeLast())
+        setCurrent(ImageIO.toImg(undo.removeLast()))
         syncHistory()
     }
 
     fun redo() {
         if (session != null || redo.isEmpty()) return
         current?.let { push(undo, it) }
-        setCurrent(redo.removeLast())
+        setCurrent(ImageIO.toImg(redo.removeLast()))
         syncHistory()
     }
 
-    private fun push(stack: ArrayDeque<Img>, img: Img) {
-        stack.addLast(img)
+    private fun push(stack: ArrayDeque<Bitmap>, img: Img) {
+        stack.addLast(ImageIO.toBitmap(img))
         val limit = if (img.w.toLong() * img.h > 4_000_000L) 6 else 10
         while (stack.size > limit) stack.removeFirst()
     }
