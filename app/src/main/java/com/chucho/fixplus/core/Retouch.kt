@@ -1,0 +1,168 @@
+package com.chucho.fixplus.core
+
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+object Retouch {
+
+    /** 0..1 likelihood that a colour is skin (soft YCbCr box, works across skin tones). */
+    fun skinLikelihood(c: Int): Float {
+        val r = red(c).toFloat(); val g = green(c).toFloat(); val b = blue(c).toFloat()
+        val y = 0.299f * r + 0.587f * g + 0.114f * b
+        val cb = 128f - 0.168736f * r - 0.331264f * g + 0.5f * b
+        val cr = 128f + 0.5f * r - 0.418688f * g - 0.081312f * b
+        val inCb = 1f - smoothstep(0f, 12f, max(77f - cb, cb - 127f))
+        val inCr = 1f - smoothstep(0f, 12f, max(133f - cr, cr - 173f))
+        val bright = smoothstep(25f, 60f, y)
+        return inCb * inCr * bright
+    }
+
+    /**
+     * Skin mask: colour likelihood, limited to the person when a person mask exists,
+     * with eyes / brows / lips cut out so they stay sharp.
+     */
+    fun skinMask(img: Img, person: FloatArray?, exclude: FloatArray?): FloatArray {
+        val n = img.w * img.h
+        val m = FloatArray(n)
+        for (i in 0 until n) {
+            var v = skinLikelihood(img.px[i])
+            if (person != null) v *= smoothstep(0.2f, 0.7f, person[i])
+            m[i] = v
+        }
+        val r = max(2, min(img.w, img.h) / 200)
+        val soft = softBlur(m, img.w, img.h, r)
+        if (exclude != null) for (i in 0 until n) soft[i] = max(0f, soft[i] - exclude[i])
+        return soft
+    }
+
+    /**
+     * Edge-preserving smoothing (self-guided filter per channel) with a little fine texture added back
+     * so skin looks smooth, not plastic.
+     */
+    fun smoothSurface(img: Img, strength: Float = 1f): Img {
+        val w = img.w; val h = img.h
+        val r = max(3, min(w, h) / 90)
+        val eps = 0.006f * strength.coerceIn(0.3f, 2f)
+        val p = planes(img)
+        val outPlanes = Array(3) { ch ->
+            val src = p[ch]
+            val mean = boxBlur(src, w, h, r)
+            val sq = FloatArray(src.size) { src[it] * src[it] }
+            val meanSq = boxBlur(sq, w, h, r)
+            val a = FloatArray(src.size)
+            val b = FloatArray(src.size)
+            for (i in src.indices) {
+                val v = max(0f, meanSq[i] - mean[i] * mean[i])
+                a[i] = v / (v + eps)
+                b[i] = (1f - a[i]) * mean[i]
+            }
+            val ma = boxBlur(a, w, h, r)
+            val mb = boxBlur(b, w, h, r)
+            val fine = boxBlur(src, w, h, 1)
+            FloatArray(src.size) { i ->
+                val q = ma[i] * src[i] + mb[i]
+                q + (src[i] - fine[i]) * 0.35f
+            }
+        }
+        return fromPlanes(w, h, outPlanes)
+    }
+
+    /** Remove a spot: fill the disc from its surroundings, keep a hint of nearby texture. */
+    fun heal(img: Img, cx: Float, cy: Float, r: Float) {
+        if (r < 1.5f) return
+        val ring = 24
+        val rr = r * 1.35f
+        val ringC = IntArray(ring)
+        val ringP = Array(ring) { Pt(0f, 0f) }
+        for (k in 0 until ring) {
+            val a = (k * 2.0 * Math.PI / ring)
+            val p = Pt(cx + rr * cos(a).toFloat(), cy + rr * sin(a).toFloat())
+            ringP[k] = p
+            ringC[k] = sample(img, p.x, p.y)
+        }
+        // texture donor: a patch beside the spot
+        val donorDx = r * 2.2f
+        val x0 = max(0, (cx - r).toInt()); val x1 = min(img.w - 1, (cx + r).toInt() + 1)
+        val y0 = max(0, (cy - r).toInt()); val y1 = min(img.h - 1, (cy + r).toInt() + 1)
+        val orig = img.copy()
+        for (y in y0..y1) for (x in x0..x1) {
+            val d = dist(x.toFloat(), y.toFloat(), cx, cy)
+            if (d >= r) continue
+            var sr = 0f; var sg = 0f; var sb = 0f; var sw = 0f
+            for (k in 0 until ring) {
+                val dd = ringP[k].dist(Pt(x.toFloat(), y.toFloat()))
+                val wt = 1f / (dd * dd + 1f)
+                sr += red(ringC[k]) * wt; sg += green(ringC[k]) * wt; sb += blue(ringC[k]) * wt; sw += wt
+            }
+            val donor = sample(orig, x + donorDx, y.toFloat())
+            val donorBlur = sample(orig, x + donorDx + 1.5f, y + 1.5f)
+            val tr = (red(donor) - red(donorBlur)) * 0.5f
+            val tg = (green(donor) - green(donorBlur)) * 0.5f
+            val tb = (blue(donor) - blue(donorBlur)) * 0.5f
+            val fill = rgb(sr / sw + tr, sg / sw + tg, sb / sw + tb)
+            val edge = smoothstep(r, r * 0.6f, d)
+            val i = y * img.w + x
+            img.px[i] = mix(orig.px[i], fill, edge)
+        }
+    }
+
+    /** Whitened version of the whole image; only bright, low-saturation-ish areas (teeth) change much. */
+    fun teethEffect(img: Img): Img {
+        val out = Img(img.w, img.h)
+        for (i in img.px.indices) {
+            val c = img.px[i]
+            val l = lum(c)
+            val bright = smoothstep(55f, 120f, l)
+            val target = rgb(l * 1.12f + 6f, l * 1.12f + 8f, l * 1.12f + 14f)
+            out.px[i] = mix(c, target, 0.75f * bright)
+        }
+        return out
+    }
+
+    /** Brightened soft version for under-eye circles / glow. */
+    fun lighten(img: Img, amount: Float): Img {
+        val out = Img(img.w, img.h)
+        for (i in img.px.indices) {
+            val c = img.px[i]
+            out.px[i] = rgb(red(c) + (255 - red(c)) * amount, green(c) + (255 - green(c)) * amount, blue(c) + (255 - blue(c)) * amount)
+        }
+        return out
+    }
+
+    /** Shift skin toward tan (v > 0) or fair (v < 0) inside mask. */
+    fun skinTone(img: Img, mask: FloatArray, v: Float): Img {
+        if (v == 0f) return img
+        val out = Img(img.w, img.h)
+        for (i in img.px.indices) {
+            val c = img.px[i]
+            val m = mask[i] * abs(v)
+            if (m <= 0.001f) { out.px[i] = c; continue }
+            val t = if (v > 0) rgb(red(c) * 0.93f, green(c) * 0.82f, blue(c) * 0.68f)
+            else rgb(red(c) + (255 - red(c)) * 0.25f, green(c) + (255 - green(c)) * 0.25f, blue(c) + (255 - blue(c)) * 0.22f)
+            out.px[i] = mix(c, t, m)
+        }
+        return out
+    }
+
+    /** Keep each pixel's lightness, take the hue/saturation of [color]. Used by lipstick, hair and eye colour. */
+    fun recolorPixel(c: Int, color: Int, strength: Float): Int {
+        val l = lum(c)
+        val lc = lum(color)
+        val t = rgb(red(color) + (l - lc), green(color) + (l - lc), blue(color) + (l - lc))
+        // multiply blend keeps shading natural in darker areas
+        val m = rgb(red(c) * red(color) / 200f, green(c) * green(color) / 200f, blue(c) * blue(color) / 200f)
+        return mix(c, mix(t, m, 0.3f), strength)
+    }
+
+    fun recolor(img: Img, mask: FloatArray, color: Int, amount: Float): Img {
+        val out = Img(img.w, img.h)
+        for (i in img.px.indices) {
+            val m = mask[i] * amount
+            out.px[i] = if (m <= 0.001f) img.px[i] else recolorPixel(img.px[i], color, m)
+        }
+        return out
+    }
+}

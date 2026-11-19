@@ -1,0 +1,251 @@
+package com.chucho.fixplus.editor
+
+import android.app.Application
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.chucho.fixplus.core.Adjust
+import com.chucho.fixplus.core.FaceLm
+import com.chucho.fixplus.core.Filters
+import com.chucho.fixplus.core.Img
+import com.chucho.fixplus.core.PoseLm
+import com.chucho.fixplus.core.Pt
+import com.chucho.fixplus.io.ImageIO
+import com.chucho.fixplus.ml.Vision
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+
+class EditorViewModel(app: Application) : AndroidViewModel(app) {
+
+    var current: Img? = null
+        private set
+    var display by mutableStateOf<Bitmap?>(null)
+        private set
+    var original by mutableStateOf<Bitmap?>(null)
+        private set
+    var session by mutableStateOf<Session?>(null)
+        private set
+    var busy by mutableStateOf<String?>(null)
+        private set
+    var message by mutableStateOf<String?>(null)
+    var canUndo by mutableStateOf(false)
+        private set
+    var canRedo by mutableStateOf(false)
+        private set
+    var edited by mutableStateOf(false)
+        private set
+    var brush by mutableStateOf<Pt?>(null)
+        private set
+    var filterThumbs by mutableStateOf<List<Bitmap>>(emptyList())
+        private set
+    /** Bumped on every display change so overlays redraw. */
+    var tick by mutableStateOf(0)
+        private set
+
+    private val undo = ArrayDeque<Img>()
+    private val redo = ArrayDeque<Img>()
+    private val lock = Mutex()
+    private val renders = Channel<Unit>(Channel.CONFLATED)
+
+    // ML results for the current image, computed on demand
+    private var faceDone = false
+    private var face: FaceLm? = null
+    private var poseDone = false
+    private var pose: PoseLm? = null
+    private var personDone = false
+    private var person: FloatArray? = null
+
+    init {
+        viewModelScope.launch(Dispatchers.Default) {
+            for (r in renders) {
+                val s = session ?: continue
+                try {
+                    val out = lock.withLock { if (session === s) s.render() else null } ?: continue
+                    val bmp = ImageIO.toBitmap(out)
+                    withContext(Dispatchers.Main) {
+                        if (session === s) { display = bmp; tick++ }
+                    }
+                } catch (t: Throwable) {
+                    withContext(Dispatchers.Main) { message = "Something went wrong: ${t.message ?: t.javaClass.simpleName}" }
+                }
+            }
+        }
+    }
+
+    val hasImage get() = current != null
+
+    fun open(uri: Uri, onDone: (Boolean) -> Unit) {
+        busy = "Opening photo…"
+        viewModelScope.launch {
+            val img = runCatching { withContext(Dispatchers.IO) { ImageIO.load(getApplication(), uri) } }
+            busy = null
+            img.onSuccess {
+                undo.clear(); redo.clear(); session = null
+                setCurrent(it)
+                original = display
+                edited = false
+                syncHistory()
+                onDone(true)
+            }.onFailure {
+                message = "Couldn't open that photo"
+                onDone(false)
+            }
+        }
+    }
+
+    private fun setCurrent(img: Img) {
+        current = img
+        faceDone = false; poseDone = false; personDone = false
+        face = null; pose = null; person = null
+        display = ImageIO.toBitmap(img)
+        tick++
+    }
+
+    private suspend fun needFace(): FaceLm? {
+        if (!faceDone) { val b = display!!; face = withContext(Dispatchers.Default) { Vision.face(b) }; faceDone = true }
+        return face
+    }
+    private suspend fun needPose(): PoseLm? {
+        if (!poseDone) { val b = display!!; pose = withContext(Dispatchers.Default) { Vision.pose(b) }; poseDone = true }
+        return pose
+    }
+    private suspend fun needPerson(): FloatArray? {
+        if (!personDone) { val b = display!!; person = withContext(Dispatchers.Default) { Vision.person(b) }; personDone = true }
+        return person
+    }
+
+    fun startTool(tool: ToolId) {
+        val base = current ?: return
+        if (busy != null) return
+        viewModelScope.launch {
+            busy = when (tool) {
+                ToolId.FACE, ToolId.MAKEUP, ToolId.AUTO, ToolId.RETOUCH -> "Finding the face…"
+                ToolId.BODY -> "Finding the body…"
+                ToolId.BACKGROUND -> "Finding the person…"
+                else -> null
+            }
+            val s: Session = when (tool) {
+                ToolId.AUTO -> AutoSession(base, needFace(), needPerson())
+                ToolId.FACE -> FaceSession(base, needFace())
+                ToolId.BODY -> BodySession(base, needPose())
+                ToolId.RESHAPE -> ReshapeSession(base)
+                ToolId.STRETCH -> StretchSession(base)
+                ToolId.RETOUCH -> RetouchSession(base, needFace(), needPerson())
+                ToolId.MAKEUP -> MakeupSession(base, needFace())
+                ToolId.RECOLOR -> RecolorSession(base)
+                ToolId.BACKGROUND -> BackgroundSession(base, needPerson())
+                ToolId.EFFECTS -> EffectsSession(base)
+                ToolId.FILTERS -> FilterSession(base)
+                ToolId.ADJUST -> AdjustSession(base)
+                ToolId.TEXT -> TextSession(base)
+                ToolId.CROP -> CropSession(base)
+            }
+            busy = null
+            when {
+                s is FaceSession && s.face == null -> message = "No face found — try a clearer, front-facing photo. Reshape works on anything."
+                s is MakeupSession && s.face == null -> message = "No face found for makeup."
+                s is BodySession && s.pose == null -> message = "Couldn't find a body (shoulders and hips need to be visible). Try Reshape or Stretch."
+                s is BackgroundSession && s.person == null -> message = "Couldn't separate the person from the background."
+            }
+            brush = null
+            session = s
+            if (s is FilterSession) makeThumbs(s)
+            rerender()
+        }
+    }
+
+    private fun makeThumbs(s: FilterSession) {
+        viewModelScope.launch(Dispatchers.Default) {
+            val small = s.small
+            val thumbs = Filters.all.map { ImageIO.toBitmap(Adjust.apply(small, it.params)) }
+            withContext(Dispatchers.Main) { if (session === s) filterThumbs = thumbs }
+        }
+    }
+
+    fun rerender() { renders.trySend(Unit) }
+
+    fun touch(ev: TouchEv) {
+        val s = session ?: return
+        if (!s.acceptsTouch) return
+        s.events.add(ev)
+        brush = if (ev.kind == TouchKind.UP) null else Pt(ev.x, ev.y)
+        rerender()
+    }
+
+    fun cancel() {
+        session = null
+        brush = null
+        current?.let { display = ImageIO.toBitmap(it); tick++ }
+    }
+
+    fun apply() {
+        val s = session ?: return
+        busy = "Applying…"
+        viewModelScope.launch {
+            val out = runCatching { withContext(Dispatchers.Default) { lock.withLock { s.finish() } } }
+            busy = null
+            out.onSuccess { img ->
+                current?.let { push(undo, it) }
+                redo.clear()
+                session = null
+                brush = null
+                setCurrent(img)
+                edited = true
+                syncHistory()
+            }.onFailure { message = "Couldn't apply: ${it.message}" }
+        }
+    }
+
+    fun undo() {
+        if (session != null || undo.isEmpty()) return
+        current?.let { push(redo, it) }
+        setCurrent(undo.removeLast())
+        syncHistory()
+    }
+
+    fun redo() {
+        if (session != null || redo.isEmpty()) return
+        current?.let { push(undo, it) }
+        setCurrent(redo.removeLast())
+        syncHistory()
+    }
+
+    private fun push(stack: ArrayDeque<Img>, img: Img) {
+        stack.addLast(img)
+        while (stack.size > 10) stack.removeFirst()
+    }
+
+    private fun syncHistory() { canUndo = undo.isNotEmpty(); canRedo = redo.isNotEmpty() }
+
+    fun save(onSaved: () -> Unit = {}) {
+        val img = current ?: return
+        busy = "Saving…"
+        viewModelScope.launch {
+            val r = runCatching { withContext(Dispatchers.IO) { ImageIO.saveToGallery(getApplication(), img) } }
+            busy = null
+            r.onSuccess { message = "Saved to Pictures › Chucho Fix+"; edited = false; onSaved() }
+                .onFailure { message = "Couldn't save: ${it.message}" }
+        }
+    }
+
+    fun share() {
+        val img = current ?: return
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { ImageIO.share(getApplication(), img) } }
+                .onFailure { message = "Couldn't share: ${it.message}" }
+        }
+    }
+
+    fun close() {
+        session = null; current = null; display = null; original = null
+        undo.clear(); redo.clear(); syncHistory(); edited = false
+    }
+}
